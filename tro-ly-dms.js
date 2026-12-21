@@ -333,7 +333,7 @@
           const verdict = issues.some((i) => i.severity === 'RED') ? 'CHƯA ĐỦ' : 'CẦN XEM ẢNH';
           return {
             entityType: 'WC',
-            code: r.soYCBH || r.wo || r.id || 'Chưa có mã WC',
+            code: String(r.soYCBH || r.wo || '').trim() || (r.bienSo ? 'YCBH ' + r.bienSo : r.vin || 'Chưa có mã WC'),
             workOrderNumber: r.wo || '—',
             licensePlate: r.bienSo || r.model || '—',
             vin: r.vin || '—',
@@ -356,8 +356,18 @@
       wtItems = rsaList
         .filter((r) => r && r.tt === 'Đang xử lý')
         .map((r) => {
-          const prop = Number(r.tienDMS || r.daDeXuat || r.gt) || 0;
-          const calc = Number(r.tamTinh) || null;
+          const prop = Number(r.soTienDMS || r.tienDMS || r.daDeXuat || r.gt) || 0;
+          let calc = Number(r.tamTinh) || null;
+          if (!calc && typeof window.computeCPCH === 'function') {
+            try {
+              const c = window.computeCPCH(r);
+              if (c && c.tongThanhToan > 0) calc = Math.round(c.tongThanhToan);
+            } catch (_) {}
+          }
+          const wtCode = String(r.wt || r.wo || '').trim();
+          const rsaCode = String(r.maRsa || r.maRSA || '').trim();
+          const displayCode = wtCode || rsaCode || (r.bienSo ? 'Cứu hộ ' + r.bienSo : 'Chưa có mã WT');
+          const woCode = String(r.soWO || '').trim() || '—';
           const issues = [];
           if (calc && prop && Math.abs(prop - calc) > 1000) {
             issues.push({
@@ -369,8 +379,8 @@
           }
           return {
             entityType: 'WT',
-            code: r.wt || r.maRSA || r.id || 'Chưa có mã WT',
-            workOrderNumber: r.wo || '—',
+            code: displayCode,
+            workOrderNumber: woCode,
             licensePlate: r.bienSo || '—',
             vin: r.vin || '—',
             cvdvFullName: r.cvdv || 'Chưa rõ CVDV',
@@ -406,7 +416,7 @@
           const rem = elapsed !== null ? 7 - elapsed : 0;
           const isDraft = Boolean(r.soYCBH);
           return {
-            workOrderNumber: r.wo || r.id || '—',
+            workOrderNumber: String(r.wo || r.soYCBH || '').trim() || (r.bienSo ? 'Xe ' + r.bienSo : 'Chưa rõ mã WO'),
             licensePlate: r.bienSo || r.model || '—',
             vin: r.vin || '—',
             cvdvFullName: r.cvdv || 'Chưa rõ CVDV',
@@ -522,9 +532,26 @@
       }
       let idx = 1;
       for (const c of grp.claims) {
-        const meta = [c.licensePlate && c.licensePlate !== '—' ? c.licensePlate : '', c.workOrderNumber && c.workOrderNumber !== '—' ? `WO ${c.workOrderNumber}` : ''].filter(Boolean).join(' - ');
+        const rawCode = String(c.code || '').trim();
+        const isInternalUid = /^id[a-z0-9]{10,}$/i.test(rawCode);
+        const plate = c.licensePlate && c.licensePlate !== '—' ? String(c.licensePlate).trim() : '';
+        const wo = c.workOrderNumber && c.workOrderNumber !== '—' ? String(c.workOrderNumber).trim() : '';
+        const displayCode =
+          !rawCode || isInternalUid
+            ? c.entityType === 'WT'
+              ? plate
+                ? `Cứu hộ ${plate}`
+                : 'Hồ sơ cứu hộ WT'
+              : wo
+                ? `WO ${wo}`
+                : 'Hồ sơ bảo hành'
+            : rawCode;
+        const metaParts = [];
+        if (plate && !displayCode.includes(plate)) metaParts.push(plate);
+        if (wo && !displayCode.includes(wo)) metaParts.push(`WO ${wo}`);
+        const meta = metaParts.join(' - ');
         const fix = c.returnComment || 'kiểm tra lại hồ sơ & ảnh đính kèm giúp a';
-        lines.push(`${idx++}. ${c.code}${meta ? ` (${meta})` : ''}: ${fix}`);
+        lines.push(`${idx++}. ${displayCode}${meta ? ` (${meta})` : ''}: ${fix}`);
       }
       for (const w of grp.woMissing) {
         const dl =
