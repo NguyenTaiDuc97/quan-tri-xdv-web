@@ -886,6 +886,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
     <span class="tb-sync" id="sync-status">☁️ Chế độ offline</span>
     <div class="tb-right">
       <select class="fi btn-sm month-filter-sel" id="month-filter" onchange="onMonthFilterChange()" title="Lọc dữ liệu theo tháng — giảm tải hiển thị"></select>
+      <button class="btn btn-ghost btn-sm" id="btn-dms-sync" onclick="window.TLApp&&window.TLApp.openSyncModal()" data-roles="admin" title="Đồng bộ dữ liệu DMS (Gist / JSON)">☁️ <span class="hide-mobile">DMS</span></button>
       <button class="btn btn-ghost btn-sm" onclick="refreshData()" title="Đồng bộ">🔄 <span class="hide-mobile">Tải lại</span></button>
       <div class="user-pill" id="user-pill"></div>
     </div>
@@ -906,12 +907,6 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
         <span class="nav-icon">📊</span>
         <span class="nav-label">Dashboard</span>
         <span class="nav-badge hidden" id="badge-dash">0</span>
-      </div>
-      <!-- ADDED: Trợ lý Duyệt cấp 1 & Kiểm soát DMS (S42001) -->
-      <div class="nav-item" data-pane="pane-troly" onclick="goPane('pane-troly')" data-roles="admin">
-        <span class="nav-icon">🤖</span>
-        <span class="nav-label">Trợ lý Duyệt cấp 1</span>
-        <span class="nav-badge hidden" id="badge-troly">0</span>
       </div>
       <div class="sb-group">Nghiệp vụ</div>
       <div class="nav-item" data-pane="pane-cskh" onclick="goPane('pane-cskh')" data-roles="admin,cvdv,cskh,xemcvdv">
@@ -981,15 +976,10 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
         <span class="nav-badge warn hidden" id="badge-rsa">0</span>
       </div>
       <div class="sb-group">Bán Hàng</div>
-      <!-- ADDED: Bảng giá bán xe cho Sale — tra cứu giá niêm yết + chiết khấu nội bộ + lăn bánh tạm tính -->
+      <!-- ADDED: Bảng giá bán xe & Kho xe mới cho Sale — tra cứu giá + lăn bánh + tổng tồn kho xe mới -->
       <div class="nav-item" data-pane="pane-baogia" onclick="goPane('pane-baogia')" data-roles="admin">
         <span class="nav-icon">🏷️</span>
-        <span class="nav-label">Bảng Giá Bán Xe</span>
-      </div>
-      <!-- ADDED: Tổng Tồn Kho Xe Mới & Xe Đang Đặt (S42001) -->
-      <div class="nav-item" data-pane="pane-khoxemoi" onclick="goPane('pane-khoxemoi')" data-roles="admin">
-        <span class="nav-icon">🚗</span>
-        <span class="nav-label">Kho Xe Mới</span>
+        <span class="nav-label">Bảng Giá &amp; Kho Xe</span>
         <span class="nav-badge ok hidden" id="badge-khoxemoi">0</span>
       </div>
       <div class="sb-group">Tham chiếu</div>
@@ -1050,6 +1040,8 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
           <div class="kpi yellow"><div class="kpi-label">📦 PT cần xử lý</div><div class="kpi-val" id="k-kho-alert">0</div><div class="kpi-sub">Đủ ĐK hủy</div></div>
         </div>
         <div id="alert-section"></div>
+        <!-- ADDED: Khối tóm tắt Trợ lý Duyệt Cấp 1 & Kiểm soát DMS nhúng trực tiếp vào Dashboard (chỉ admin) -->
+        <div id="dash-troly-summary" data-roles="admin"></div>
         <!-- PATCH 2026-07-04: Lịch trực XDV theo tuần (1 CVDV xoay vòng + 2 KTV cố định, giờ chuẩn 8h-18h) -->
 <div class="card mb12" id="hotline-duty-section">
   <div class="card-hdr">
@@ -1071,6 +1063,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
             <span class="fc-muted fs11" id="dms-updated-note"></span>
           </div>
           <div id="dms-dashboard-body" style="padding:14px"></div>
+          <div id="dash-dms-revenue-extra" data-roles="admin" style="padding:0 14px 14px"></div>
         </div>
         <!-- ADDED: Khối Lịch Hẹn — tính từ dữ liệu Lịch Hẹn do Admin import -->
         <div class="card mb12" id="lichhen-dashboard-section">
@@ -1222,9 +1215,12 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
       </div>
 
       <div class="pane" id="pane-ycbh">
-        <div class="flex gap8 mb12">
+        <div class="flex gap8 mb12" style="flex-wrap:wrap">
           <button id="btn-tab-ycbh-hoso" class="btn btn-primary" onclick="switchYcbhTab('hoso')">📋 Hồ sơ YCBH</button>
           <button id="btn-tab-ycbh-quytrinh" class="btn btn-primary outline" onclick="switchYcbhTab('quytrinh')">🔄 Quy trình bảo hành</button>
+          <button id="btn-tab-ycbh-duyetcap1" class="btn btn-primary outline" onclick="switchYcbhTab('duyetcap1')" data-roles="admin">🤖 Duyệt Cấp 1<span id="tab-cnt-duyetcap1"></span></button>
+          <button id="btn-tab-ycbh-womissing" class="btn btn-primary outline" onclick="switchYcbhTab('womissing')" data-roles="admin">🔎 WO tồn W chưa úp WC<span id="tab-cnt-womissing"></span></button>
+          <button id="btn-tab-ycbh-tier2" class="btn btn-primary outline" onclick="switchYcbhTab('tier2')" data-roles="admin">🧠 Bài học Cấp 2</button>
         </div>
 
         <div id="ycbh-view-hoso">
@@ -1347,6 +1343,9 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
             </div>
           </div>
         </div>
+        <div id="ycbh-view-duyetcap1" style="display:none"></div>
+        <div id="ycbh-view-womissing" style="display:none"></div>
+        <div id="ycbh-view-tier2" style="display:none"></div>
       </div>
 
       <div class="pane" id="pane-bh">
@@ -1370,10 +1369,11 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
         </div>
       </div>
       <div class="pane" id="pane-kho">
-        <div class="flex gap8 mb12">
+        <div class="flex gap8 mb12" style="flex-wrap:wrap">
           <button id="btn-tab-kho-luukho" class="btn btn-primary" onclick="switchKhoTab('luukho')">📦 Lưu kho</button>
           <button id="btn-tab-kho-quytrinh" class="btn btn-primary outline" onclick="switchKhoTab('quytrinh')">🔄 Quy trình đặt hàng PT</button>
           <button id="btn-tab-kho-congcu" class="btn btn-primary outline" onclick="switchKhoTab('congcu')">🛠️ Công cụ kiểm soát đặt hàng</button>
+          <button id="btn-tab-kho-vor" class="btn btn-primary outline" onclick="switchKhoTab('vor')" data-roles="admin">🚚 Phụ tùng VOR (DMS)<span id="tab-cnt-vor"></span></button>
         </div>
 
         <div id="kho-view-luukho">
@@ -1691,6 +1691,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 
           <div class="fs11 fc-muted mt12">Dữ liệu ở mục này đồng bộ qua Google Sheet (sheet "KSDH_DinhMuc") — mọi người dùng cùng xem/cập nhật chung. Có thể nạp nhanh cả danh mục từ file Excel ở mục Import ▸ "Import Định mức tồn kho tối thiểu". Logic đối chiếu theo file "Quản trị tồn kho VinFast 2S Đồng Tháp.xlsx".</div>
         </div>
+        <div id="kho-view-vor" style="display:none"></div>
       </div>
 
       <div class="pane" id="pane-cktgsc">
@@ -2189,6 +2190,11 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
       </div>
 
       <div class="pane" id="pane-rsa">
+        <div class="flex gap8 mb12" style="flex-wrap:wrap">
+          <button id="btn-tab-rsa-hoso" class="btn btn-primary" onclick="switchRsaTab('hoso')">🚨 Hồ sơ Cứu Hộ</button>
+          <button id="btn-tab-rsa-wtcalc" class="btn btn-primary outline" onclick="switchRsaTab('wtcalc')">🧮 Máy tính nhanh WT</button>
+        </div>
+        <div id="rsa-view-hoso">
         <div class="kpi-grid" style="grid-template-columns:repeat(5,1fr);margin-bottom:12px">
           <div class="kpi blue"><div class="kpi-label">Tổng hồ sơ</div><div class="kpi-val" id="rsa-total">0</div></div>
           <div class="kpi yellow"><div class="kpi-label">Đang xử lý</div><div class="kpi-val" id="rsa-dxl">0</div></div>
@@ -2361,6 +2367,8 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
           <button class="btn btn-ghost btn-sm" onclick="clearSelRsa()">✕ Bỏ chọn</button>
           <button class="btn btn-danger btn-sm" onclick="bulkDeleteRsa()">🗑️ Xóa đã chọn</button>
         </div>
+        </div>
+        <div id="rsa-view-wtcalc" style="display:none"></div>
       </div>
 
       <!-- ADDED: Quy trình chuẩn VF_HM55 — sơ đồ 6 bước, bấm từng bước để mở rộng 23 hạng mục chi tiết -->
@@ -3697,8 +3705,13 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
       </div>
 
       <!-- ADDED: TRA CỨU CHÍNH SÁCH BẢO HÀNH — dữ liệu tĩnh, không cần Google Sheet -->
-      <!-- ADDED: Bảng Giá Bán Xe — tra cứu giá niêm yết + chiết khấu nội bộ + lăn bánh tạm tính cho Sale -->
+      <!-- ADDED: Bảng Giá Bán Xe & Kho Xe Mới — tra cứu giá niêm yết + chiết khấu nội bộ + lăn bánh + tổng tồn kho xe mới -->
       <div class="pane" id="pane-baogia">
+        <div class="flex gap8 mb12" style="flex-wrap:wrap">
+          <button id="btn-tab-baogia-banggia" class="btn btn-primary" onclick="switchBaoGiaTab('banggia')">🏷️ Bảng Giá Bán Xe</button>
+          <button id="btn-tab-baogia-khoxemoi" class="btn btn-primary outline" onclick="switchBaoGiaTab('khoxemoi')">🚗 Kho Xe Mới &amp; Xe Đang Đặt<span id="tab-cnt-khoxemoi"></span></button>
+        </div>
+        <div id="baogia-view-banggia">
         <div class="card-hdr" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;padding:12px 14px">
           <span class="card-title">🏷️ Bảng Giá Bán Xe VinFast</span>
           <select class="fi btn-sm" style="width:200px" id="bg-model-sel" onchange="onBaoGiaModelChange()"></select>
@@ -3788,6 +3801,8 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
             <span class="fw7" id="bg-lb-total" style="font-size:20px;color:var(--vf)">—</span>
           </div>
         </div>
+        </div>
+        <div id="baogia-view-khoxemoi" style="display:none"></div>
       </div>
 
       <div class="pane" id="pane-baohanh">
@@ -3881,12 +3896,6 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
         <div class="cl-tabpane" id="cl-tabpane-trigger" style="display:none"></div>
         <div class="cl-tabpane" id="cl-tabpane-action" style="display:none"></div>
       </div>
-
-      <!-- ADDED: TRỢ LÝ DUYỆT CẤP 1 & KIỂM SOÁT DMS (S42001) -->
-      <div class="pane" id="pane-troly"></div>
-
-      <!-- ADDED: TỔNG TỒN KHO XE MỚI & XE ĐANG ĐẶT (BÁN HÀNG) -->
-      <div class="pane" id="pane-khoxemoi"></div>
 
     </div></div></div>
 
@@ -4957,9 +4966,9 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 // Thay: localStorage → google.script.run, SCRIPT_URL fetch → không cần
 // ============================================================
 
-// ---- ROLE / PERMISSION (ĐÃ PATCH: thêm pane-rsa + edit rsa; thêm pane-troly + pane-khoxemoi) --------------------
+// ---- ROLE / PERMISSION (ĐÃ PATCH: thêm pane-rsa + edit rsa) --------------------
 const ROLE_ACCESS = {
-  admin:  {panes:['pane-dash','pane-troly','pane-cskh','pane-lichhen','pane-kichban','pane-ycbh','pane-bh','pane-kho','pane-vattu','pane-cktgsc','pane-pinmuon','pane-kpidxbh','pane-rsa','pane-kt','pane-import','pane-baogia','pane-khoxemoi','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd','pane-log','pane-chienluoc'],edit:['cskh','ycbh','bh','kho','cktgsc','rsa','kt','import','ksdh','lichtruc','pinmuon','vattu','kpidxbh']},
+  admin:  {panes:['pane-dash','pane-cskh','pane-lichhen','pane-kichban','pane-ycbh','pane-bh','pane-kho','pane-vattu','pane-cktgsc','pane-pinmuon','pane-kpidxbh','pane-rsa','pane-kt','pane-import','pane-baogia','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd','pane-log','pane-chienluoc'],edit:['cskh','ycbh','bh','kho','cktgsc','rsa','kt','import','ksdh','lichtruc','pinmuon','vattu','kpidxbh']},
   cvdv:   {panes:['pane-dash','pane-cskh','pane-lichhen','pane-kichban','pane-ycbh','pane-bh','pane-kho','pane-cktgsc','pane-pinmuon','pane-rsa','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd'],edit:['cskh','ycbh','bh','cktgsc','rsa','ksdh','lichtruc','pinmuon']},
   ketoan: {panes:['pane-dash','pane-kt','pane-vattu','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd'],edit:['kt','vattu']},
   kho:    {panes:['pane-dash','pane-kho','pane-vattu','pane-pinmuon','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd'],edit:['kho','ksdh','pinmuon','vattu']},
@@ -5421,6 +5430,7 @@ function applyRole(){
   document.getElementById('user-pill').innerHTML=`<div class="u-av ${CU.avc}">${CU.av}</div><span class="u-name">${CU.name}</span><span style="color:var(--border)">·</span><span class="u-role">${ROLE_LBL[CU.role]}</span><span class="u-logout" onclick="doLogout()" title="Đăng xuất">✕</span>`;
   document.querySelectorAll('.nav-item[data-pane]').forEach(n=>{const pid=n.getAttribute('data-pane');n.style.display=acc.panes.includes(pid)?'flex':'none';});
   document.querySelectorAll('[data-roles]').forEach(el=>{const roles=el.getAttribute('data-roles').split(',');el.style.display=roles.includes(CU.role)?'':'none';});
+  currentYcbhTab='hoso';currentKhoTab='luukho';currentRsaTab='hoso';currentBaoGiaTab='banggia';
   goPane(acc.panes[0]||'pane-dash');
   setupMobileNav();
 }
@@ -5842,25 +5852,43 @@ function toast(msg,type='ok'){
   setTimeout(()=>d.remove(),3500);
 }
 
-// ---- PANE NAVIGATION (ĐÃ PATCH: thêm pane-rsa; thêm pane-troly + pane-khoxemoi) ----------------------------------------
-const PANE_TITLES={'pane-vattu':'Vật Tư Mua Ngoài & Thuê Ngoài','pane-dash':'Dashboard','pane-troly':'Trợ lý Duyệt cấp 1 & Kiểm soát DMS','pane-cskh':'CSKH — Tiếp nhận / Lịch hẹn / Chăm sóc sau SC','pane-lichhen':'Theo dõi lịch hẹn DMS','pane-kichban':'Kịch bản gọi điện CSKH','pane-ycbh':'Hồ sơ YCBH Bảo Hành','pane-bh':'Hồ sơ Bảo Hiểm Đồng Sơn','pane-kho':'Kho Phụ Tùng','pane-cktgsc':'Cam Kết Thời Gian Sửa Chữa','pane-pinmuon':'Theo Dõi Pin Cho Mượn (VF_HM65)','pane-rsa':'Hồ Sơ Cứu Hộ (RSA)','pane-kt':'Kế Toán / Thanh Toán','pane-import':'Import Dữ Liệu','pane-baogia':'Bảng Giá Bán Xe VinFast','pane-khoxemoi':'Tổng Tồn Kho Xe Mới & Xe Đang Đặt','pane-baohanh':'Tra cứu Bảo hành','pane-hm55':'Quy Trình Chuẩn (VF_HM55)','pane-pin':'Quy Trình Pin — Sửa chữa / Mượn đổi / Thu hồi','pane-dongco':'Quy Trình Động Cơ · Hồ sơ HM63 · PDU/POD','pane-qd':'Quy Định Mốc Thời Gian','pane-log':'Lịch Sử Thao Tác','pane-chienluoc':'Chiến Lược Kinh Doanh','pane-kpidxbh':'KPI Nộp ĐXBH Đúng Hạn'};
+// ---- PANE NAVIGATION (ĐÃ PATCH: thêm pane-rsa; nhúng DMS vào Dashboard/YCBH/Kho/RSA/Bán Hàng) ----------------------------------------
+const PANE_TITLES={'pane-vattu':'Vật Tư Mua Ngoài & Thuê Ngoài','pane-dash':'Dashboard','pane-cskh':'CSKH — Tiếp nhận / Lịch hẹn / Chăm sóc sau SC','pane-lichhen':'Theo dõi lịch hẹn DMS','pane-kichban':'Kịch bản gọi điện CSKH','pane-ycbh':'Hồ sơ YCBH Bảo Hành','pane-bh':'Hồ sơ Bảo Hiểm Đồng Sơn','pane-kho':'Kho Phụ Tùng','pane-cktgsc':'Cam Kết Thời Gian Sửa Chữa','pane-pinmuon':'Theo Dõi Pin Cho Mượn (VF_HM65)','pane-rsa':'Hồ Sơ Cứu Hộ (RSA)','pane-kt':'Kế Toán / Thanh Toán','pane-import':'Import Dữ Liệu','pane-baogia':'Bảng Giá Bán Xe & Kho Xe Mới VinFast','pane-baohanh':'Tra cứu Bảo hành','pane-hm55':'Quy Trình Chuẩn (VF_HM55)','pane-pin':'Quy Trình Pin — Sửa chữa / Mượn đổi / Thu hồi','pane-dongco':'Quy Trình Động Cơ · Hồ sơ HM63 · PDU/POD','pane-qd':'Quy Định Mốc Thời Gian','pane-log':'Lịch Sử Thao Tác','pane-chienluoc':'Chiến Lược Kinh Doanh','pane-kpidxbh':'KPI Nộp ĐXBH Đúng Hạn'};
 let activePaneId='pane-dash';
+let currentRsaTab='hoso';
+let currentBaoGiaTab='banggia';
+function switchRsaTab(tab){
+  currentRsaTab=tab;
+  ['hoso','wtcalc'].forEach(t=>{
+    const v=document.getElementById('rsa-view-'+t);if(v)v.style.display=t===tab?'':'none';
+    const b=document.getElementById('btn-tab-rsa-'+t);if(b)b.className='btn btn-primary'+(t===tab?'':' outline');
+  });
+  if(tab==='hoso')renderRSA();
+  else if(tab==='wtcalc'&&typeof window.renderTroLyDms==='function')window.renderTroLyDms();
+}
+function switchBaoGiaTab(tab){
+  currentBaoGiaTab=tab;
+  ['banggia','khoxemoi'].forEach(t=>{
+    const v=document.getElementById('baogia-view-'+t);if(v)v.style.display=t===tab?'':'none';
+    const b=document.getElementById('btn-tab-baogia-'+t);if(b)b.className='btn btn-primary'+(t===tab?'':' outline');
+  });
+  if(tab==='banggia')renderBaoGia();
+  else if(tab==='khoxemoi'&&typeof window.renderKhoXeMoi==='function')window.renderKhoXeMoi();
+}
 function _renderPaneById(id){
   if(id==='pane-dash')renderDash();
-  else if(id==='pane-troly'&&typeof window.renderTroLyDms==='function')window.renderTroLyDms();
   else if(id==='pane-cskh')renderCSKH();
   else if(id==='pane-lichhen')renderLichHenPage();
   else if(id==='pane-kichban')renderKichBan();
   else if(id==='pane-ycbh')switchYcbhTab(currentYcbhTab);
   else if(id==='pane-bh')renderBH();
-  else if(id==='pane-kho')renderKho();
+  else if(id==='pane-kho'){renderKho();if(currentKhoTab==='vor'&&typeof window.renderTroLyDms==='function')window.renderTroLyDms();}
   else if(id==='pane-cktgsc')renderCKTGSC();
   else if(id==='pane-pinmuon')renderPinMuon();
   else if(id==='pane-vattu')renderVatTu();
-  else if(id==='pane-rsa')renderRSA();
+  else if(id==='pane-rsa')switchRsaTab(currentRsaTab);
   else if(id==='pane-kt')renderKT();
-  else if(id==='pane-baogia')renderBaoGia();
-  else if(id==='pane-khoxemoi'&&typeof window.renderKhoXeMoi==='function')window.renderKhoXeMoi();
+  else if(id==='pane-baogia')switchBaoGiaTab(currentBaoGiaTab);
   else if(id==='pane-baohanh')renderBaoHanh();
   else if(id==='pane-hm55')renderHM55();
   else if(id==='pane-pin')qtRenderLinks('pin');
@@ -7402,6 +7430,7 @@ function renderDash(){
   if(alertRows.length){sec.innerHTML=`<div class="alert-box mb12"><div class="alert-hdr danger">🚨 Hồ sơ cần xử lý ngay (${alertRows.length})</div>${alertRows.map(r=>{const st=getDeadlineStatus(r);return`<div class="alert-row"><span class="${st==='overdue'?'badge badge-red':'badge badge-yellow'}">${st==='overdue'?'QUÁ HẠN':'SẮP HẠN'}</span><span class="mono fw7">${esc(r.vin)}</span><span>${esc(r.model)}</span><div style="flex:1"></div>${canSaveYCBH()?`<button class="btn btn-ghost btn-xs" onclick="openEditYCBH('${r.id}')">Cập nhật</button>`:''}</div>`;}).join('')}</div>`;}
   else{sec.innerHTML=`<div class="alert-box mb12"><div class="alert-hdr ok-hdr">✅ Tất cả hồ sơ YCBH đang trong thời hạn</div></div>`;}
   renderHotlineDuty();renderCvdvContacts();renderDMSDashboard();renderLichHenDashboard();renderTonKhoDashboard();renderYCBH();
+  try{if(typeof window.renderTroLyDms==='function')window.renderTroLyDms();}catch(e){}
 }
 
 // PATCH 2026-09-24: Biểu đồ (Chart.js) cho Dashboard — Cơ Cấu Doanh Thu & Trạng Thái Xử Lý Lệnh Sửa Chữa
@@ -7862,18 +7891,17 @@ function updateKhoHanLuuKho(){
 function setChoVFOptionVisible(show){const sel=document.getElementById('fk-tt-kho');if(!sel)return;let opt=sel.querySelector('option[value="cho-vf"]');if(show&&!opt){opt=document.createElement('option');opt.value='cho-vf';opt.textContent='Chờ VF phê duyệt';sel.insertBefore(opt,sel.querySelector('option[value="da-xu-ly"]'));}else if(!show&&opt){if(sel.value==='cho-vf')sel.value='dang-luu';opt.remove();}}
 function switchKhoTab(tab){
   currentKhoTab=tab;
-  document.getElementById('kho-view-luukho').style.display=tab==='luukho'?'':'none';
-  document.getElementById('kho-view-quytrinh').style.display=tab==='quytrinh'?'':'none';
-  document.getElementById('kho-view-congcu').style.display=tab==='congcu'?'':'none';
-  document.getElementById('btn-tab-kho-luukho').className='btn btn-primary'+(tab==='luukho'?'':' outline');
-  document.getElementById('btn-tab-kho-quytrinh').className='btn btn-primary'+(tab==='quytrinh'?'':' outline');
-  document.getElementById('btn-tab-kho-congcu').className='btn btn-primary'+(tab==='congcu'?'':' outline');
+  ['luukho','quytrinh','congcu','vor'].forEach(t=>{
+    const v=document.getElementById('kho-view-'+t);if(v)v.style.display=t===tab?'':'none';
+    const b=document.getElementById('btn-tab-kho-'+t);if(b)b.className='btn btn-primary'+(t===tab?'':' outline');
+  });
   if(tab==='luukho')renderKho();
   else if(tab==='quytrinh')renderQuyTrinhDatHang();
   else if(tab==='congcu'){
     if(CU&&!_loadedMods.ksdh)_ensureModuleLoaded('ksdh',false);
     switchKsdhTab(currentKsdhTab);
   }
+  else if(tab==='vor'&&typeof window.renderTroLyDms==='function')window.renderTroLyDms();
 }
 let currentKsdhTab='dashboard';
 function switchKsdhTab(tab){
@@ -7970,12 +7998,13 @@ function renderQuyTrinhDatHang(){
 let currentYcbhTab='hoso';
 function switchYcbhTab(tab){
   currentYcbhTab=tab;
-  document.getElementById('ycbh-view-hoso').style.display=tab==='hoso'?'':'none';
-  document.getElementById('ycbh-view-quytrinh').style.display=tab==='quytrinh'?'':'none';
-  document.getElementById('btn-tab-ycbh-hoso').className='btn btn-primary'+(tab==='hoso'?'':' outline');
-  document.getElementById('btn-tab-ycbh-quytrinh').className='btn btn-primary'+(tab==='quytrinh'?'':' outline');
+  ['hoso','quytrinh','duyetcap1','womissing','tier2'].forEach(t=>{
+    const v=document.getElementById('ycbh-view-'+t);if(v)v.style.display=t===tab?'':'none';
+    const b=document.getElementById('btn-tab-ycbh-'+t);if(b)b.className='btn btn-primary'+(t===tab?'':' outline');
+  });
   if(tab==='hoso')renderYCBH();
   else if(tab==='quytrinh')renderQuyTrinhBaoHanh();
+  else if((tab==='duyetcap1'||tab==='womissing'||tab==='tier2')&&typeof window.renderTroLyDms==='function')window.renderTroLyDms();
 }
 const QTBH_FLOWS=[
   {id:'qtbh1',short:'1. Tiếp nhận & xử lý YCBH',title:'1. Tiếp nhận & xử lý yêu cầu bảo hành (YCBH)',steps:[

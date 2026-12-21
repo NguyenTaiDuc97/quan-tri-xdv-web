@@ -563,77 +563,167 @@
   }
 
   // ============================================================
-  // RENDER: PANE TRỢ LÝ DUYỆT CẤP 1 (pane-troly)
+  // RENDER: TRỢ LÝ DUYỆT CẤP 1 — Nhúng trực tiếp vào App 3S (Dashboard / YCBH / Kho PT / Cứu Hộ)
   // ============================================================
-  function renderTroLyDms() {
-    const root = document.getElementById('pane-troly');
-    if (!root) return;
+  function renderCompactSyncBar(data) {
+    const syncLabel = data.hasSync
+      ? `${TL.isDemoMode ? '🧪 Đang xem dữ liệu mẫu minh họa' : '✅ Đã đồng bộ DMS'}${data.syncedAt ? ` lúc ${new Date(data.syncedAt).toLocaleString('vi-VN')}` : ''}`
+      : '📊 Đang phân tích dữ liệu nội bộ App 3S (chưa nạp gói DMS live)';
+    return `
+      <div class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div class="fs11 fc-muted" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span>${tlEsc(syncLabel)}</span>
+          ${TL.isDemoMode ? `<button class="btn btn-ghost btn-xs" onclick="window.TLApp.clearSync()">✕ Tắt mẫu</button>` : ''}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" onclick="window.TLApp.openSyncModal()">☁️ Đồng bộ DMS</button>
+          <button class="btn btn-ghost btn-sm" onclick="window.TLApp.copyMorningZalo()">📋 Giao việc sáng</button>
+          <button class="btn btn-ghost btn-sm" onclick="window.TLApp.exportAllExcel()">📥 Xuất Excel</button>
+        </div>
+      </div>
+    `;
+  }
 
-    const data = getUnifiedData();
+  function renderDashDmsSummary(data) {
     const allClaims = [...data.wcItems, ...data.wtItems];
     const redClaims = allClaims.filter((x) => x.verdict === 'CHƯA ĐỦ').length;
     const overdueWo = data.woMissing.filter((x) => x.remainingDays < 0).length;
-    const activeLessons = TL.lessons.filter((l) => l.enabled !== false).length;
-
+    const v = getCombinedVehicles();
     const syncLabel = data.hasSync
-      ? `${TL.isDemoMode ? '🧪 Đang xem dữ liệu mẫu minh họa' : '✅ Đã đồng bộ từ DMS'}${data.syncedAt ? ` lúc ${new Date(data.syncedAt).toLocaleString('vi-VN')}` : ''}`
-      : '📊 Đang phân tích trực tiếp dữ liệu nội bộ App 3S (chưa nạp gói DMS live)';
+      ? `${TL.isDemoMode ? '🧪 Dữ liệu mẫu' : '✅ DMS Live'}${data.syncedAt ? ` · ${new Date(data.syncedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : ''}`
+      : '📊 Đọc từ DB nội bộ App 3S';
 
-    const tabs = [
-      { id: 'overview', label: '☀️ Việc gấp & Duyệt cấp 1', cnt: allClaims.length, danger: redClaims > 0 },
-      { id: 'wo_missing', label: '🔎 WO tồn W chưa úp WC', cnt: data.woMissing.length, danger: data.woMissing.length > 0 },
-      { id: 'revenue', label: '💰 Doanh thu tháng', cnt: null },
-      { id: 'parts', label: '📦 Phụ tùng VOR', cnt: data.partsItems.length },
-      { id: 'tier2', label: '🧠 Bài học Cấp 2', cnt: activeLessons },
-      { id: 'wt_calc', label: '🧮 Máy tính WT (Cứu hộ)', cnt: null },
-    ];
-
-    let tabBody = '';
-    if (TL.tab === 'overview') tabBody = renderTabOverview(data);
-    else if (TL.tab === 'wo_missing') tabBody = renderTabWoMissing(data);
-    else if (TL.tab === 'revenue') tabBody = renderTabRevenue(data);
-    else if (TL.tab === 'parts') tabBody = renderTabParts(data);
-    else if (TL.tab === 'tier2') tabBody = renderTabTier2();
-    else if (TL.tab === 'wt_calc') tabBody = renderTabWtCalc();
-
-    root.innerHTML = `
-      <div class="tl-shell">
-        <div class="tl-hero">
-          <div>
-            <div class="tl-hero-title">
-              <span>🤖 Trợ lý Duyệt Cấp 1 &amp; Kiểm soát DMS</span>
-              <span class="tl-hero-ver">S42001 · v1.7</span>
+    return `
+      <div class="card mb12">
+        <div class="card-hdr" style="flex-wrap:wrap;gap:8px">
+          <span class="card-title">🤖 Trợ lý Duyệt Cấp 1 &amp; Kiểm soát DMS</span>
+          <span class="fs11 fc-muted">${tlEsc(syncLabel)}</span>
+          ${TL.isDemoMode ? `<button class="btn btn-ghost btn-xs" onclick="window.TLApp.clearSync()">✕ Tắt mẫu</button>` : ''}
+          <div style="flex:1"></div>
+          <button class="btn btn-primary btn-sm" onclick="window.TLApp.openSyncModal()">☁️ Đồng bộ DMS</button>
+          <button class="btn btn-ghost btn-sm" onclick="window.TLApp.copyMorningZalo()">📋 Giao việc sáng</button>
+          <button class="btn btn-ghost btn-sm" onclick="window.TLApp.exportAllExcel()">📥 Xuất Excel</button>
+        </div>
+        <div style="padding:12px 14px">
+          <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:0">
+            <div class="kpi ${redClaims > 0 ? 'red' : 'blue'}" style="cursor:pointer" onclick="window.TLApp.setTab('overview')" title="Mở tab Duyệt Cấp 1 trong Hồ sơ YCBH">
+              <div class="kpi-label">🤖 Chờ duyệt Cấp 1</div>
+              <div class="kpi-val">${allClaims.length}</div>
+              <div class="kpi-sub">${redClaims > 0 ? `🔴 ${redClaims} hồ sơ chưa đủ` : 'WC / WT → mở YCBH'}</div>
             </div>
-            <div class="tl-hero-sub">
-              Kiểm tra WC/WT trước duyệt cấp 1 • Săn lệnh WO tồn W chưa úp WC • Doanh thu tháng • Phụ tùng VOR • Bài học Cấp 2
+            <div class="kpi ${overdueWo > 0 ? 'red' : 'yellow'}" style="cursor:pointer" onclick="window.TLApp.setTab('wo_missing')" title="Mở tab WO tồn W chưa úp WC trong Hồ sơ YCBH">
+              <div class="kpi-label">🔎 WO tồn W chưa úp WC</div>
+              <div class="kpi-val">${data.woMissing.length}</div>
+              <div class="kpi-sub">${overdueWo > 0 ? `🔥 ${overdueWo} quá hạn >7 ngày` : 'Bấm xem chi tiết →'}</div>
             </div>
-            <div class="tl-hero-meta">
-              <span>${tlEsc(syncLabel)}</span>
-              ${TL.isDemoMode ? `<button class="tl-btn-hero" style="padding:3px 10px;font-size:11px" onclick="window.TLApp.clearSync()">✕ Tắt dữ liệu mẫu</button>` : ''}
+            <div class="kpi purple" style="cursor:pointer" onclick="window.TLApp.setTab('parts')" title="Mở tab Phụ tùng VOR trong Kho PT">
+              <div class="kpi-label">🚚 Phụ tùng VOR (DMS)</div>
+              <div class="kpi-val">${data.partsItems.length}</div>
+              <div class="kpi-sub">Xem trong Kho PT →</div>
+            </div>
+            <div class="kpi green" style="cursor:pointer" onclick="if(typeof goPane==='function'){goPane('pane-baogia');if(typeof switchBaoGiaTab==='function')switchBaoGiaTab('khoxemoi');}" title="Mở tab Kho Xe Mới trong Bán Hàng">
+              <div class="kpi-label">🚗 Kho Xe Mới &amp; Đặt</div>
+              <div class="kpi-val">${v.totalAll}</div>
+              <div class="kpi-sub">Sẵn ${v.inStockCount} · Đặt ${v.onOrderCount} →</div>
             </div>
           </div>
-          <div class="tl-hero-actions">
-            <button class="tl-btn-hero tl-btn-solid" onclick="window.TLApp.openSyncModal()">☁️ Đồng bộ DMS</button>
-            <button class="tl-btn-hero tl-btn-amber" onclick="window.TLApp.setTab('wo_missing')">🔎 WO chưa úp WC (${data.woMissing.length})</button>
-            <button class="tl-btn-hero" onclick="window.TLApp.copyMorningZalo()">📋 Giao việc sáng</button>
-            <button class="tl-btn-hero" onclick="window.TLApp.exportAllExcel()">📥 Xuất Excel</button>
-          </div>
         </div>
-
-        <div class="tl-tabs-wrap">
-          ${tabs
-            .map(
-              (t) => `<button class="tl-tab ${TL.tab === t.id ? 'active' : ''}" onclick="window.TLApp.setTab('${t.id}')">
-                <span>${t.label}</span>
-                ${t.cnt !== null ? `<span class="tl-tab-cnt ${t.danger ? 'danger' : ''}">${t.cnt}</span>` : ''}
-              </button>`
-            )
-            .join('')}
-        </div>
-
-        ${tabBody}
       </div>
     `;
+  }
+
+  function renderTroLyDms() {
+    const data = getUnifiedData();
+
+    // 1. Chế độ nhúng trực tiếp vào các trang có sẵn của App Quản trị 3S
+    const dashSum = document.getElementById('dash-troly-summary');
+    if (dashSum) dashSum.innerHTML = renderDashDmsSummary(data);
+
+    const dashRev = document.getElementById('dash-dms-revenue-extra');
+    if (dashRev) dashRev.innerHTML = `<div class="tl-shell" style="margin-top:12px">${renderTabRevenue(data)}</div>`;
+
+    const ycbhDuyet = document.getElementById('ycbh-view-duyetcap1');
+    if (ycbhDuyet) ycbhDuyet.innerHTML = `<div class="tl-shell">${renderCompactSyncBar(data)}${renderTabOverview(data)}</div>`;
+
+    const ycbhWo = document.getElementById('ycbh-view-womissing');
+    if (ycbhWo) ycbhWo.innerHTML = `<div class="tl-shell">${renderCompactSyncBar(data)}${renderTabWoMissing(data)}</div>`;
+
+    const ycbhTier2 = document.getElementById('ycbh-view-tier2');
+    if (ycbhTier2) ycbhTier2.innerHTML = `<div class="tl-shell">${renderTabTier2()}</div>`;
+
+    const khoVor = document.getElementById('kho-view-vor');
+    if (khoVor) khoVor.innerHTML = `<div class="tl-shell">${renderTabParts(data)}</div>`;
+
+    const rsaWt = document.getElementById('rsa-view-wtcalc');
+    if (rsaWt) rsaWt.innerHTML = `<div class="tl-shell">${renderTabWtCalc()}</div>`;
+
+    // 2. Fallback nếu còn trang độc lập #pane-troly (ví dụ trang xem trước)
+    const root = document.getElementById('pane-troly');
+    if (root) {
+      const allClaims = [...data.wcItems, ...data.wtItems];
+      const redClaims = allClaims.filter((x) => x.verdict === 'CHƯA ĐỦ').length;
+      const activeLessons = TL.lessons.filter((l) => l.enabled !== false).length;
+
+      const syncLabel = data.hasSync
+        ? `${TL.isDemoMode ? '🧪 Đang xem dữ liệu mẫu minh họa' : '✅ Đã đồng bộ từ DMS'}${data.syncedAt ? ` lúc ${new Date(data.syncedAt).toLocaleString('vi-VN')}` : ''}`
+        : '📊 Đang phân tích trực tiếp dữ liệu nội bộ App 3S (chưa nạp gói DMS live)';
+
+      const tabs = [
+        { id: 'overview', label: '☀️ Việc gấp & Duyệt cấp 1', cnt: allClaims.length, danger: redClaims > 0 },
+        { id: 'wo_missing', label: '🔎 WO tồn W chưa úp WC', cnt: data.woMissing.length, danger: data.woMissing.length > 0 },
+        { id: 'revenue', label: '💰 Doanh thu tháng', cnt: null },
+        { id: 'parts', label: '📦 Phụ tùng VOR', cnt: data.partsItems.length },
+        { id: 'tier2', label: '🧠 Bài học Cấp 2', cnt: activeLessons },
+        { id: 'wt_calc', label: '🧮 Máy tính WT (Cứu hộ)', cnt: null },
+      ];
+
+      let tabBody = '';
+      if (TL.tab === 'overview') tabBody = renderTabOverview(data);
+      else if (TL.tab === 'wo_missing') tabBody = renderTabWoMissing(data);
+      else if (TL.tab === 'revenue') tabBody = renderTabRevenue(data);
+      else if (TL.tab === 'parts') tabBody = renderTabParts(data);
+      else if (TL.tab === 'tier2') tabBody = renderTabTier2();
+      else if (TL.tab === 'wt_calc') tabBody = renderTabWtCalc();
+
+      root.innerHTML = `
+        <div class="tl-shell">
+          <div class="tl-hero">
+            <div>
+              <div class="tl-hero-title">
+                <span>🤖 Trợ lý Duyệt Cấp 1 &amp; Kiểm soát DMS</span>
+                <span class="tl-hero-ver">S42001 · v1.7</span>
+              </div>
+              <div class="tl-hero-sub">
+                Kiểm tra WC/WT trước duyệt cấp 1 • Săn lệnh WO tồn W chưa úp WC • Doanh thu tháng • Phụ tùng VOR • Bài học Cấp 2
+              </div>
+              <div class="tl-hero-meta">
+                <span>${tlEsc(syncLabel)}</span>
+                ${TL.isDemoMode ? `<button class="tl-btn-hero" style="padding:3px 10px;font-size:11px" onclick="window.TLApp.clearSync()">✕ Tắt dữ liệu mẫu</button>` : ''}
+              </div>
+            </div>
+            <div class="tl-hero-actions">
+              <button class="tl-btn-hero tl-btn-solid" onclick="window.TLApp.openSyncModal()">☁️ Đồng bộ DMS</button>
+              <button class="tl-btn-hero tl-btn-amber" onclick="window.TLApp.setTab('wo_missing')">🔎 WO chưa úp WC (${data.woMissing.length})</button>
+              <button class="tl-btn-hero" onclick="window.TLApp.copyMorningZalo()">📋 Giao việc sáng</button>
+              <button class="tl-btn-hero" onclick="window.TLApp.exportAllExcel()">📥 Xuất Excel</button>
+            </div>
+          </div>
+
+          <div class="tl-tabs-wrap">
+            ${tabs
+              .map(
+                (t) => `<button class="tl-tab ${TL.tab === t.id ? 'active' : ''}" onclick="window.TLApp.setTab('${t.id}')">
+                  <span>${t.label}</span>
+                  ${t.cnt !== null ? `<span class="tl-tab-cnt ${t.danger ? 'danger' : ''}">${t.cnt}</span>` : ''}
+                </button>`
+              )
+              .join('')}
+          </div>
+
+          ${tabBody}
+        </div>
+      `;
+    }
 
     updateTroLyBadges();
   }
@@ -1045,7 +1135,7 @@
         <div class="tl-kpi">
           <div class="tl-kpi-lbl">Liên kết Kho PT 3S</div>
           <div class="tl-kpi-num green" style="font-size:15px;margin-top:10px">
-            <button class="btn btn-primary btn-sm" onclick="typeof goPane==='function'&&goPane('pane-kho')">📦 Mở Kho PT →</button>
+            <button class="btn btn-primary btn-sm" onclick="typeof switchKhoTab==='function'?switchKhoTab('congcu'):(typeof goPane==='function'&&goPane('pane-kho'))">🛠️ Mở Kiểm soát đặt hàng →</button>
           </div>
           <div class="tl-kpi-sub">Đồng bộ dữ liệu đặt hàng kho</div>
         </div>
@@ -1383,7 +1473,7 @@
   }
 
   function renderKhoXeMoi() {
-    const root = document.getElementById('pane-khoxemoi');
+    const root = document.getElementById('baogia-view-khoxemoi') || document.getElementById('pane-khoxemoi');
     if (!root) return;
 
     const v = getCombinedVehicles();
@@ -1889,6 +1979,7 @@
   function updateTroLyBadges() {
     try {
       const data = getUnifiedData();
+      const allClaimsCnt = data.wcItems.length + data.wtItems.length;
       const urgentCnt =
         data.wcItems.filter((x) => x.verdict === 'CHƯA ĐỦ').length +
         data.wtItems.filter((x) => x.verdict === 'CHƯA ĐỦ').length +
@@ -1912,6 +2003,23 @@
           b2.classList.add('hidden');
         }
       }
+      const setInlineCnt = (id, n) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = n > 0 ? ` (${n})` : '';
+      };
+      setInlineCnt('tab-cnt-duyetcap1', allClaimsCnt);
+      setInlineCnt('tab-cnt-womissing', data.woMissing.length);
+      setInlineCnt('tab-cnt-vor', data.partsItems.length);
+      setInlineCnt('tab-cnt-khoxemoi', v.totalAll);
+
+      const syncBtn = document.getElementById('btn-dms-sync');
+      if (syncBtn) {
+        syncBtn.innerHTML = TL.syncPayload
+          ? TL.isDemoMode
+            ? '🧪 <span class="hide-mobile">DMS mẫu</span>'
+            : '✅ <span class="hide-mobile">DMS</span>'
+          : '☁️ <span class="hide-mobile">DMS</span>';
+      }
     } catch (_) {
       // ignore badge errors before DOM ready
     }
@@ -1923,6 +2031,30 @@
   window.TLApp = {
     setTab(t) {
       TL.tab = t;
+      if (document.getElementById('pane-troly')) {
+        renderTroLyDms();
+        return;
+      }
+      if (t === 'overview' && typeof window.goPane === 'function') {
+        window.goPane('pane-ycbh');
+        if (typeof window.switchYcbhTab === 'function') window.switchYcbhTab('duyetcap1');
+      } else if (t === 'wo_missing' && typeof window.goPane === 'function') {
+        window.goPane('pane-ycbh');
+        if (typeof window.switchYcbhTab === 'function') window.switchYcbhTab('womissing');
+      } else if (t === 'tier2' && typeof window.goPane === 'function') {
+        window.goPane('pane-ycbh');
+        if (typeof window.switchYcbhTab === 'function') window.switchYcbhTab('tier2');
+      } else if (t === 'parts' && typeof window.goPane === 'function') {
+        window.goPane('pane-kho');
+        if (typeof window.switchKhoTab === 'function') window.switchKhoTab('vor');
+      } else if (t === 'wt_calc' && typeof window.goPane === 'function') {
+        window.goPane('pane-rsa');
+        if (typeof window.switchRsaTab === 'function') window.switchRsaTab('wtcalc');
+      } else if (t === 'revenue' && typeof window.goPane === 'function') {
+        window.goPane('pane-dash');
+        const el = document.getElementById('dms-dashboard-section');
+        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
       renderTroLyDms();
     },
     setWoFilter(f) {
