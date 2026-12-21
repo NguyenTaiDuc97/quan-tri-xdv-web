@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         S42001 – Cầu nối trực tiếp DMS ↔ Quản trị XDV 3S (Chỉ đọc GET)
 // @namespace    https://github.com/NguyenTaiDuc97/quan-tri-xdv-web
-// @version      2.0.0
-// @description  Cầu nối CHỈ ĐỌC (GET-only) giữa VinFast DMS và App Quản trị XDV 3S — hỗ trợ cả PC (Tampermonkey) và iPhone Safari (Stay). Bấm Cập nhật trên App để dữ liệu tự đổ thẳng từ DMS về.
+// @version      2.0.1
+// @description  Cầu nối CHỈ ĐỌC (GET-only) giữa VinFast DMS và App Quản trị XDV 3S — hỗ trợ cả PC (Tampermonkey) và iPhone Safari (Stay). Tự đổ WC/WT, WO tồn W, Doanh thu, Phụ tùng VOR, Kho Xe Mới và Lịch hẹn DMS.
 // @author       XDV VinFast Huy Tiến Dũng Sa Đéc (S42001)
 // @match        https://nguyentaiduc97.github.io/quan-tri-xdv-web/*
 // @match        https://dealer-portal.vinfast.com/*
 // @match        http://localhost/*
 // @match        http://127.0.0.1/*
-// @require      https://nguyentaiduc97.github.io/quan-tri-xdv-web/dms-engine.js
+// @require      https://nguyentaiduc97.github.io/quan-tri-xdv-web/dms-engine.js?v=2.0.1
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
@@ -25,7 +25,7 @@
 (function () {
   'use strict';
 
-  const BRIDGE_VERSION = '2.0.0';
+  const BRIDGE_VERSION = '2.0.1';
   const ALLOWED_PREFIX = 'https://dealer-portal-api.vinfast.com/';
   const KEY_PENDING = 's42001_relay_pending_v2';
   const KEY_PAYLOAD = 's42001_direct_payload_v2';
@@ -200,7 +200,7 @@
       if (act) act.style.display = showRetryBtn ? 'flex' : 'none';
     }
 
-    async function runRelaySync(returnUrl) {
+    async function runRelaySync(returnUrl, mode = 'all') {
       if (cancelled || isRunning) return;
       isRunning = true;
       const engine =
@@ -214,31 +214,62 @@
         return;
       }
 
-      setBanner('⚡ Đang đọc dữ liệu trực tiếp từ phiên VinFast DMS (chỉ đọc GET)...', false);
+      const isApptOnly = mode === 'appointments' && typeof engine.syncAppointmentsOnly === 'function';
+      setBanner(
+        isApptOnly
+          ? '📅 Đang kéo trực tiếp Lịch hẹn dịch vụ từ VinFast DMS (chỉ đọc GET)...'
+          : '⚡ Đang đọc dữ liệu trực tiếp từ phiên VinFast DMS (chỉ đọc GET)...',
+        false
+      );
       try {
-        const res = await engine.syncAllFromDms({
-          useNativeFetch: true,
-          onProgress: (m) => {
-            if (!cancelled) setBanner('⚡ ' + m, false);
-          },
-        });
-        if (cancelled) return;
-        await gmSet(
-          KEY_PAYLOAD,
-          JSON.stringify({
-            syncedAt: new Date().toISOString(),
-            payload: res.payload,
-            stats: res.stats,
-          })
-        );
-        await gmDel(KEY_PENDING);
-        const st = res.stats || {};
-        setBanner(
-          `✅ Đã kéo xong: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.vehicleTotal || 0} xe mới! Đang quay lại App 3S...`,
-          false
-        );
+        if (isApptOnly) {
+          const apptRes = await engine.syncAppointmentsOnly({
+            useNativeFetch: true,
+            onProgress: (m) => {
+              if (!cancelled) setBanner('📅 ' + m, false);
+            },
+          });
+          if (cancelled) return;
+          await gmSet(
+            KEY_PAYLOAD,
+            JSON.stringify({
+              syncedAt: new Date().toISOString(),
+              mode: 'appointments',
+              appointments: apptRes.items || [],
+              endpoint: apptRes.endpoint || '',
+            })
+          );
+          await gmDel(KEY_PENDING);
+          setBanner(
+            `✅ Đã kéo xong ${(apptRes.items || []).length} lịch hẹn từ DMS! Đang quay lại trang Lịch hẹn...`,
+            false
+          );
+        } else {
+          const res = await engine.syncAllFromDms({
+            useNativeFetch: true,
+            onProgress: (m) => {
+              if (!cancelled) setBanner('⚡ ' + m, false);
+            },
+          });
+          if (cancelled) return;
+          await gmSet(
+            KEY_PAYLOAD,
+            JSON.stringify({
+              syncedAt: new Date().toISOString(),
+              mode: 'all',
+              payload: res.payload,
+              stats: res.stats,
+            })
+          );
+          await gmDel(KEY_PENDING);
+          const st = res.stats || {};
+          setBanner(
+            `✅ Đã kéo xong: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.appointmentsCount || 0} lịch hẹn · ${st.vehicleTotal || 0} xe mới! Đang quay lại App 3S...`,
+            false
+          );
+        }
         const backUrl = new URL(returnUrl || 'https://nguyentaiduc97.github.io/quan-tri-xdv-web/');
-        backUrl.searchParams.set('dms_synced', '1');
+        backUrl.searchParams.set('dms_synced', isApptOnly ? 'appointments' : '1');
         setTimeout(() => {
           window.location.href = backUrl.toString();
         }, 500);
@@ -254,18 +285,18 @@
           if (retryBtn) {
             retryBtn.onclick = () => {
               if (retryTimer) clearTimeout(retryTimer);
-              runRelaySync(returnUrl);
+              runRelaySync(returnUrl, mode);
             };
           }
           retryTimer = setTimeout(() => {
-            if (!cancelled) runRelaySync(returnUrl);
+            if (!cancelled) runRelaySync(returnUrl, mode);
           }, 4000);
         } else {
           setBanner('❌ Lỗi đọc DMS: ' + (err && err.message ? err.message : String(err)), true);
           const retryBtn = document.getElementById('s42001-relay-retry');
           if (retryBtn) {
             retryBtn.textContent = '🔄 Thử kéo lại';
-            retryBtn.onclick = () => runRelaySync(returnUrl);
+            retryBtn.onclick = () => runRelaySync(returnUrl, mode);
           }
         }
       }
@@ -273,18 +304,22 @@
 
     async function checkAndRun() {
       let returnUrl = '';
+      let mode = 'all';
       try {
         const params = new URLSearchParams(window.location.search || '');
         const fromUrl = params.get('s42001_sync_return');
+        const modeFromUrl = params.get('s42001_sync_mode') || 'all';
         if (fromUrl && /^https?:\/\//i.test(fromUrl)) {
           returnUrl = fromUrl;
-          await gmSet(KEY_PENDING, JSON.stringify({ returnUrl, ts: Date.now() }));
+          mode = modeFromUrl;
+          await gmSet(KEY_PENDING, JSON.stringify({ returnUrl, mode, ts: Date.now() }));
         } else {
           const raw = await gmGet(KEY_PENDING, null);
           if (raw) {
             const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
             if (parsed && parsed.returnUrl && Date.now() - Number(parsed.ts || 0) <= RELAY_TTL_MS) {
               returnUrl = parsed.returnUrl;
+              mode = parsed.mode || 'all';
             } else {
               await gmDel(KEY_PENDING);
             }
@@ -295,7 +330,7 @@
       }
       if (!returnUrl) return;
       // Chờ ngắn để SPA DMS ổn định cookie sau chuyển trang
-      setTimeout(() => runRelaySync(returnUrl), 900);
+      setTimeout(() => runRelaySync(returnUrl, mode), 900);
     }
 
     checkAndRun();
@@ -316,13 +351,16 @@
       }
     }
 
-    async function startRelay(returnUrl) {
+    async function startRelay(returnUrl, mode = 'all') {
       const cleanReturn = String(returnUrl || window.location.href).split('#')[0];
       const u = new URL(cleanReturn);
       u.searchParams.delete('dms_synced');
       const finalReturn = u.toString();
-      await gmSet(KEY_PENDING, JSON.stringify({ returnUrl: finalReturn, ts: Date.now() }));
-      const target = 'https://dealer-portal.vinfast.com/?s42001_sync_return=' + encodeURIComponent(finalReturn);
+      await gmSet(KEY_PENDING, JSON.stringify({ returnUrl: finalReturn, mode, ts: Date.now() }));
+      const target =
+        'https://dealer-portal.vinfast.com/?s42001_sync_return=' +
+        encodeURIComponent(finalReturn) +
+        (mode && mode !== 'all' ? '&s42001_sync_mode=' + encodeURIComponent(mode) : '');
       window.location.href = target;
       return { ok: true, target };
     }
@@ -389,7 +427,7 @@
         return;
       }
       if (ev.data.type === 'S42001_DMS_BRIDGE_START_RELAY') {
-        startRelay(ev.data.returnUrl || window.location.href);
+        startRelay(ev.data.returnUrl || window.location.href, ev.data.mode || 'all');
       }
     });
 

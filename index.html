@@ -1181,7 +1181,8 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
             <button class="btn btn-ghost btn-sm" onclick="lhClearFilter()">✖ Xóa lọc</button>
             <span style="flex:1"></span>
             <button class="btn btn-ghost btn-sm" onclick="downloadLichHenTemplate()" data-roles="admin">⬇️ Template import</button>
-            <button class="btn btn-primary btn-sm" onclick="goPane('pane-import')" data-roles="admin">⬆️ Import lịch hẹn</button>
+            <button class="btn btn-primary btn-sm" onclick="window.TLApp&&window.TLApp.syncLichHenFromDms()" data-roles="admin" title="Kéo trực tiếp Lịch hẹn dịch vụ từ VinFast DMS">⚡ Đồng bộ DMS</button>
+            <button class="btn btn-ghost btn-sm" onclick="goPane('pane-import')" data-roles="admin">⬆️ Import lịch hẹn</button>
           </div>
           <div class="lh-scroll"><table class="lh-tbl"><thead id="lh-thead"></thead><tbody id="lh-tbody"></tbody></table></div>
           <div id="lh-empty" style="padding:32px;text-align:center;color:var(--muted);display:none"></div>
@@ -5456,11 +5457,15 @@ function _applyServerData(res,fromCache){
   _applyPartialKeys(res);
   refreshAll();
   if(!fromCache){
+    window._appDataLoaded=true;
     if(SERVER_VERSION_OK){
       document.getElementById('sync-status').textContent='✅ Đồng bộ '+new Date().toLocaleTimeString('vi-VN');
       toast('✅ Đã tải dữ liệu từ Google Sheet');
       if(res.partial)_schedulePrefetch();
       if(res.rtSyncUrl)_rtStart(res.rtSyncUrl,res.roleSheets);
+      if(CU&&CU.role==='admin'&&window.TLApp&&typeof window.TLApp.consumeRelayPayload==='function'){
+        setTimeout(()=>window.TLApp.consumeRelayPayload(),120);
+      }
     }else{
       document.getElementById('sync-status').textContent=`⚠️ Server bản cũ (${res.serverVersion||'chưa rõ'}) — cần ${SERVER_VERSION_REQUIRED}`;
       toast(`⚠️ Link này đang chạy bản server cũ (${res.serverVersion||'chưa rõ'}) — một số mục mới sẽ trống. Báo Admin deploy lại / dùng đúng link mới.`,'err');
@@ -11596,6 +11601,54 @@ function mergeLichHen(oldArr,newArr){
   });
   return{rows:[...oldMap.values()],added,updated,doiGio};
 }
+// ADDED: Nhận lịch hẹn trực tiếp từ VinFast DMS (dms-engine.js) → gộp vào DB.lichhen, giữ nguyên cột CSKH & đồng bộ Google Sheet
+window.applyDmsAppointments=function(dmsList,opts){
+  const list=Array.isArray(dmsList)?dmsList:[];
+  if(!list.length)return{total:0,added:0,updated:0,doiGio:0};
+  const mapped=list.map(r=>{
+    const ly=String(r.cancelReason||'').trim();
+    const gc=String(r.cancelNote||'').trim();
+    const lyVN=LH_LY_DO_HUY_EN[normHeader(ly)]||ly;
+    const gcVN=/^\d+$/.test(gc)?'':gc;
+    const cancelTxt=lyVN&&gcVN?`${lyVN} (${gcVN})`:(lyVN||gcVN);
+    return{
+      id:uid(),
+      maDatHen:String(r.maDatHen||'').trim(),
+      trangThai:lhNormTrangThai(r.trangThai||''),
+      bienSo:String(r.bienSo||'').trim(),
+      model:String(r.model||'').trim(),
+      khachHang:String(r.khachHang||'').trim(),
+      sdt:lhFmtSdt(r.sdt||''),
+      ngayTaoHen:String(r.ngayTaoHen||'').trim(),
+      thoiDiemDen:String(r.thoiDiemDen||'').trim(),
+      gocNgay:String(r.gocNgay||'').trim(),
+      gocGio:String(r.gocGio||'').trim(),
+      ngayDatHen:String(r.ngayDatHen||'').trim(),
+      gio:String(r.gio||'').trim(),
+      cvdv:String(r.cvdv||'').trim(),
+      cskh:'',nhacLich:'',ketQua:'',
+      ngayCapNhat:String(r.ngayCapNhat||'').trim(),
+      lenhSC:String(r.lenhSC||'').trim(),
+      bookingSource:String(r.bookingSource||'').trim(),
+      serviceType:String(r.serviceType||'').trim(),
+      ghichu:String(r.ghichu||'').trim()||cancelTxt
+    };
+  }).filter(r=>r.maDatHen||r.bienSo||r.khachHang||r.sdt);
+  if(!mapped.length)return{total:0,added:0,updated:0,doiGio:0};
+  const mg=mergeLichHen(DB.lichhen,mapped);
+  DB.lichhen=mg.rows;
+  if((!opts||opts.syncToSheet!==false)&&CU&&CU.role==='admin'){
+    try{_syncBulk('bulkLichHen',DB.lichhen);}catch(e){console.error(e);}
+  }
+  try{
+    populateMonthFilter();
+    if(typeof renderLichHenPage==='function')renderLichHenPage();
+    if(typeof renderLichHenDashboard==='function')renderLichHenDashboard();
+    if(typeof renderCSKH==='function'&&activePaneId==='pane-cskh')renderCSKH();
+    updateBadges();
+  }catch(e){console.error(e);}
+  return{total:mapped.length,added:mg.added,updated:mg.updated,doiGio:mg.doiGio};
+};
 // Tính đánh giá Đúng hẹn / Trễ hẹn / Đã hủy / Chưa đến hẹn / Không xác định — luôn tính động.
 // Ưu tiên 1: đối chiếu Lệnh sửa chữa với DMS đã import (chính xác nhất, dùng ngày xe THỰC TẾ vào xưởng).
 // Ưu tiên 2 (fallback — dùng khi CHƯA import DMS): dùng "Modified On" (thời điểm cập nhật trạng thái cuối

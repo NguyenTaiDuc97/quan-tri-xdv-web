@@ -10059,14 +10059,14 @@ async function scanVehicleStock(options = {}) {
     const errors = [];
 
     // Bước 1: Quét hàng đợi Duyệt Cấp 1 (WC/WT + trả về 3 ngày + danh sách WO/WC ban đầu)
-    onProgress("1/5 📋 Đang quét WC/WT chờ duyệt cấp 1 & hồ sơ trả về...");
+    onProgress("1/6 📋 Đang quét WC/WT chờ duyệt cấp 1 & hồ sơ trả về...");
     let level1Res = { wcResults: [], wtResults: [], rawWcList: [], rawWoList: [], opsControl: {} };
     try {
       level1Res = await scanLevel1Queue({
         config: CONFIG,
         client,
         mode: "pending_l1",
-        onProgress: (m) => onProgress("1/5 " + m),
+        onProgress: (m) => onProgress("1/6 " + m),
       });
       if (Array.isArray(level1Res.errors) && level1Res.errors.some((e) => e.status === 401)) {
         sessionExpired = true;
@@ -10079,7 +10079,7 @@ async function scanVehicleStock(options = {}) {
     // Bước 2: Quét Doanh thu tháng (5 cột + 5 CVDV), tận dụng sẵn rawWoList
     let revRes = null;
     if (!sessionExpired) {
-      onProgress("2/5 💰 Đang tổng hợp Doanh thu tháng & 5 CVDV từ DMS...");
+      onProgress("2/6 💰 Đang tổng hợp Doanh thu tháng & 5 CVDV từ DMS...");
       try {
         revRes = await scanDailyRevenueData({
           config: CONFIG,
@@ -10087,7 +10087,7 @@ async function scanVehicleStock(options = {}) {
           cachedWoList: level1Res.rawWoList || [],
           pageDelayMs: Number(options.pageDelayMs ?? 450),
           detailDelayMs: Number(options.detailDelayMs ?? 120),
-          onProgress: (m) => onProgress("2/5 " + m),
+          onProgress: (m) => onProgress("2/6 " + m),
         });
         if (revRes?.sessionExpired) sessionExpired = true;
         if (revRes?.rateLimited) rateLimited = true;
@@ -10100,7 +10100,7 @@ async function scanVehicleStock(options = {}) {
     // Bước 3: Dò sâu WO đã quyết toán có hạng mục W chưa úp WC (tái sử dụng WC & WO đã làm giàu)
     let woRes = null;
     if (!sessionExpired) {
-      onProgress("3/5 🔎 Đang dò WO tồn W chưa úp WC...");
+      onProgress("3/6 🔎 Đang dò WO tồn W chưa úp WC...");
       try {
         woRes = await scanSettledWoMissingWc({
           config: CONFIG,
@@ -10110,7 +10110,7 @@ async function scanVehicleStock(options = {}) {
             ? revRes.enrichedWos
             : (level1Res.rawWoList || []),
           pageDelayMs: Number(options.pageDelayMs ?? 400),
-          onProgress: (m) => onProgress("3/5 " + m),
+          onProgress: (m) => onProgress("3/6 " + m),
         });
         if (woRes?.sessionExpired) sessionExpired = true;
         if (woRes?.rateLimited) rateLimited = true;
@@ -10123,7 +10123,7 @@ async function scanVehicleStock(options = {}) {
     // Bước 4: Quét Phụ tùng VOR (purchase-orders)
     let partsRes = null;
     if (!sessionExpired) {
-      onProgress("4/5 🚚 Đang quét Phụ tùng VOR từ DMS...");
+      onProgress("4/6 🚚 Đang quét Phụ tùng VOR từ DMS...");
       try {
         partsRes = await scanPartsOrders({
           config: CONFIG,
@@ -10133,7 +10133,7 @@ async function scanVehicleStock(options = {}) {
             : (revRes && Array.isArray(revRes.enrichedWos) && revRes.enrichedWos.length > 0)
               ? revRes.enrichedWos
               : (level1Res.rawWoList || []),
-          onProgress: (m) => onProgress("4/5 " + m),
+          onProgress: (m) => onProgress("4/6 " + m),
         });
         if (partsRes?.discovery?.sessionExpired) sessionExpired = true;
       } catch (err) {
@@ -10145,13 +10145,13 @@ async function scanVehicleStock(options = {}) {
     // Bước 5: Quét Tổng tồn kho xe mới, xe đang đặt & công nợ bán hàng
     let vehRes = null;
     if (!sessionExpired) {
-      onProgress("5/5 🚗 Đang quét Kho Xe Mới & Xe Đang Đặt...");
+      onProgress("5/6 🚗 Đang quét Kho Xe Mới & Xe Đang Đặt...");
       try {
         vehRes = await scanVehicleStock({
           config: CONFIG,
           client,
           pageDelayMs: Number(options.pageDelayMs ?? 350),
-          onProgress: (m) => onProgress("5/5 " + m),
+          onProgress: (m) => onProgress("5/6 " + m),
         });
         if (vehRes?.sessionExpired) sessionExpired = true;
         if (vehRes?.rateLimited) rateLimited = true;
@@ -10161,7 +10161,24 @@ async function scanVehicleStock(options = {}) {
       }
     }
 
-    if (sessionExpired && (!level1Res.wcResults?.length && !revRes?.report && !vehRes?.analysis)) {
+    // Bước 6: Quét Lịch hẹn dịch vụ (service-appointments) để tự đổ về trang Lịch hẹn DMS
+    let apptRes = null;
+    if (!sessionExpired) {
+      onProgress("6/6 📅 Đang quét Lịch hẹn dịch vụ từ DMS...");
+      try {
+        apptRes = await scanServiceAppointments({
+          client,
+          pageDelayMs: Number(options.pageDelayMs ?? 300),
+          onProgress: (m) => onProgress("6/6 " + m),
+        });
+        if (apptRes?.sessionExpired) sessionExpired = true;
+      } catch (err) {
+        if (err?.status === 401) sessionExpired = true;
+        else errors.push({ step: "appointments", message: err?.message || String(err) });
+      }
+    }
+
+    if (sessionExpired && (!level1Res.wcResults?.length && !revRes?.report && !vehRes?.analysis && !(apptRes?.items?.length))) {
       const authErr = new Error("Phiên đăng nhập VinFast DMS đã hết hạn giữa chừng.");
       authErr.code = "DMS_AUTH_REQUIRED";
       throw authErr;
@@ -10176,6 +10193,11 @@ async function scanVehicleStock(options = {}) {
       vehicleStock: vehRes?.analysis || null,
     });
     payload.syncSource = "direct_dms_bridge";
+    payload.serviceAppointments = Array.isArray(apptRes?.items) ? apptRes.items : [];
+    payload.serviceAppointmentsMeta = {
+      endpoint: apptRes?.endpoint || "",
+      count: payload.serviceAppointments.length,
+    };
 
     return {
       payload,
@@ -10188,21 +10210,297 @@ async function scanVehicleStock(options = {}) {
         woMissingCount: (payload.woMissing || []).length,
         partsCount: (payload.partsItems || []).length,
         vehicleTotal: Number(payload.vehicleStock?.summary?.totalAll || 0),
+        appointmentsCount: payload.serviceAppointments.length,
       },
     };
   }
 
+  // ========================================================================
+  // SERVICE APPOINTMENTS SCANNER (CHỈ ĐỌC GET — tự dò endpoint New DMS)
+  // ========================================================================
+  const APPT_CANDIDATE_ENDPOINTS = [
+    "service-appointments",
+    "aftersales/service-appointments",
+    "appointments",
+    "service/appointments",
+    "dealer/service-appointments",
+    "dealer/aftersales/service-appointments",
+  ];
+
+  function toVnDateParts(raw) {
+    if (!raw) return { date: "", time: "" };
+    const s = String(raw).trim();
+    if (!s) return { date: "", time: "" };
+    // Nếu có ISO kèm Z hoặc timezone offset -> đổi sang giờ Việt Nam (UTC+7)
+    if (/^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(s) && /(Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+      const dt = new Date(s);
+      if (!Number.isNaN(dt.getTime())) {
+        const vn = new Date(dt.getTime() + 7 * 60 * 60 * 1000);
+        const yyyy = vn.getUTCFullYear();
+        const mm = String(vn.getUTCMonth() + 1).padStart(2, "0");
+        const dd = String(vn.getUTCDate()).padStart(2, "0");
+        const hh = String(vn.getUTCHours()).padStart(2, "0");
+        const mi = String(vn.getUTCMinutes()).padStart(2, "0");
+        const time = hh === "00" && mi === "00" ? "" : `${hh}:${mi}`;
+        return { date: `${yyyy}-${mm}-${dd}`, time };
+      }
+    }
+    // Dạng dd/mm/yyyy hh:mm(:ss)
+    const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[T\s]+(\d{1,2}):(\d{2}))?/);
+    if (dmy) {
+      const date = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+      const time = dmy[4] && !(dmy[4] === "00" && dmy[5] === "00") ? `${dmy[4].padStart(2, "0")}:${dmy[5]}` : "";
+      return { date, time };
+    }
+    // Dạng yyyy-mm-dd hh:mm(:ss) (không timezone -> giữ nguyên giờ địa phương)
+    const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s]+(\d{1,2}):(\d{2}))?/);
+    if (ymd) {
+      const date = `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+      const time = ymd[4] && !(ymd[4] === "00" && ymd[5] === "00") ? `${ymd[4].padStart(2, "0")}:${ymd[5]}` : "";
+      return { date, time };
+    }
+    return { date: "", time: "" };
+  }
+
+  function normalizeDmsAppointment(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const str = (v) => (v == null ? "" : String(v).trim());
+    const startRaw = pickFirst(raw, [
+      "startTime",
+      "scheduledStartTime",
+      "appointmentStartTime",
+      "appointmentTime",
+      "scheduledDate",
+      "appointmentDate",
+      "startDate",
+    ]);
+    const origRaw = pickFirst(raw, [
+      "originalStartTime",
+      "originalAppointmentTime",
+      "initialStartTime",
+      "originalScheduledStartTime",
+      "originalTime",
+    ]);
+    const createdRaw = pickFirst(raw, ["createdAt", "createdDate", "bookedAt"]);
+    const arrivedRaw = pickFirst(raw, ["arrivedAt", "arrivalTime", "actualArrivalTime", "checkInTime", "checkedInAt"]);
+    const updatedRaw = pickFirst(raw, ["updatedAt", "modifiedAt", "modifiedOn", "lastModifiedDate"]);
+
+    const startP = toVnDateParts(startRaw);
+    const origP = toVnDateParts(origRaw);
+    const createdP = toVnDateParts(createdRaw);
+    const arrivedP = toVnDateParts(arrivedRaw);
+    const updatedP = toVnDateParts(updatedRaw);
+
+    const doiGoc = Boolean(
+      origP.date &&
+        startP.date &&
+        (origP.date !== startP.date || (origP.time && startP.time && origP.time !== startP.time))
+    );
+
+    const cancelReason = str(pickFirst(raw, ["cancelReason", "cancellationReason", "cancelReasonCode"]));
+    const cancelNote = str(pickFirst(raw, ["cancelNote", "cancellationNote", "cancelRemark"]));
+    const dmsNote = str(pickFirst(raw, ["note", "notes", "remark", "customerNote", "description"]));
+
+    const maDatHen = str(
+      pickFirst(raw, [
+        "appointmentNumber",
+        "serviceAppointmentNumber",
+        "bookingNumber",
+        "appointmentCode",
+        "code",
+        "number",
+      ])
+    );
+    const bienSo = str(
+      pickFirst(raw, ["licensePlate", "plateNumber", "vehicle.licensePlate", "vehicle.plateNumber", "asset.licensePlate"])
+    );
+    const khachHang = str(
+      pickFirst(raw, [
+        "customerName",
+        "customer.fullName",
+        "customer.name",
+        "contactName",
+        "bookedByName",
+        "bookedBy",
+      ])
+    );
+    const sdt = str(
+      pickFirst(raw, [
+        "customerPhone",
+        "customerPhoneNumber",
+        "phoneNumber",
+        "phone",
+        "contactPhone",
+        "customer.phone",
+        "customer.phoneNumber",
+        "customer.mobile",
+      ])
+    );
+    if (!maDatHen && !bienSo && !khachHang && !sdt) return null;
+
+    return {
+      maDatHen,
+      trangThai: str(pickFirst(raw, ["status", "appointmentStatus", "state"])),
+      bienSo,
+      vin: str(pickFirst(raw, ["vin", "vehicle.vin", "asset.vin"])),
+      model: str(
+        pickFirst(raw, [
+          "vehicleModelName",
+          "modelName",
+          "vehicleModel",
+          "vehicle.modelName",
+          "vehicle.model",
+          "carModel",
+        ])
+      ),
+      khachHang,
+      sdt,
+      ngayTaoHen: createdP.date,
+      thoiDiemDen: arrivedP.date,
+      gocNgay: doiGoc ? origP.date : "",
+      gocGio: doiGoc ? origP.time : "",
+      ngayDatHen: startP.date,
+      gio: startP.time,
+      cvdv: str(
+        pickFirst(raw, [
+          "serviceAdvisorName",
+          "advisorName",
+          "serviceAdvisor.fullName",
+          "serviceAdvisor.name",
+          "advisor.fullName",
+          "advisor.name",
+        ])
+      ),
+      ngayCapNhat: updatedP.date,
+      lenhSC: str(
+        pickFirst(raw, ["workOrderNumber", "workOrder.workOrderNumber", "workOrder.code", "roNumber"])
+      ),
+      bookingSource: str(
+        pickFirst(raw, ["bookingSource", "sourceName", "source", "bookingChannel", "channel"])
+      ),
+      serviceType: str(
+        pickFirst(raw, ["serviceTypeName", "serviceType.name", "serviceType", "serviceTypeCode", "appointmentType"])
+      ),
+      cancelReason,
+      cancelNote,
+      ghichu: dmsNote,
+    };
+  }
+
+  async function scanServiceAppointments(options = {}) {
+    const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+    const client = options.client;
+    if (!client) throw new Error("Thiếu DMS client để quét lịch hẹn.");
+    const maxPages = Math.max(1, Number(options.maxPages || 6));
+    const pageDelayMs = Number(options.pageDelayMs ?? 300);
+
+    let winningEndpoint = "";
+    let firstPageItems = [];
+    let sessionExpired = false;
+
+    for (const ep of APPT_CANDIDATE_ENDPOINTS) {
+      try {
+        onProgress(`Đang dò lịch hẹn tại ${ep}...`);
+        const payload = await client.get(ep, { page: 1, limit: 50 }, { retry429Max: 1 });
+        const parsed = extractList(payload);
+        if (parsed && Array.isArray(parsed.items)) {
+          winningEndpoint = ep;
+          firstPageItems = parsed.items;
+          break;
+        }
+      } catch (err) {
+        if (err && (err.status === 401 || err.status === 403)) {
+          sessionExpired = true;
+          break;
+        }
+      }
+    }
+
+    if (!winningEndpoint || sessionExpired) {
+      return { endpoint: winningEndpoint, items: [], rawCount: 0, sessionExpired };
+    }
+
+    let rawItems = firstPageItems;
+    try {
+      const allPages = await client.getAllPages(
+        winningEndpoint,
+        {},
+        {
+          maxPages,
+          limit: 50,
+          pageDelayMs,
+          stopOnRateLimit: true,
+          onProgress: ({ page, totalCollected }) =>
+            onProgress(`Lịch hẹn (${winningEndpoint}): trang ${page} (${totalCollected} lịch)...`),
+        }
+      );
+      if (Array.isArray(allPages.items) && allPages.items.length >= rawItems.length) {
+        rawItems = allPages.items;
+      }
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) sessionExpired = true;
+    }
+
+    const items = rawItems.map(normalizeDmsAppointment).filter(Boolean);
+    return {
+      endpoint: winningEndpoint,
+      items,
+      rawCount: rawItems.length,
+      sessionExpired,
+    };
+  }
+
+  async function syncAppointmentsOnly(options = {}) {
+    const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+    let chosenFetchFn = null;
+    if (options.useNativeFetch) {
+      chosenFetchFn = typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null;
+    } else if (typeof options.fetchFn === "function") {
+      chosenFetchFn = options.fetchFn;
+    } else {
+      const bridge = await detectBridge(450);
+      if (!bridge) {
+        const err = new Error("Chưa cài Cầu nối DMS (dms-bridge.user.js) trên trình duyệt này.");
+        err.code = "BRIDGE_NOT_INSTALLED";
+        throw err;
+      }
+      chosenFetchFn = bridgeFetch;
+    }
+    const client = createDmsClient({
+      baseUrl: CONFIG?.api?.baseUrl,
+      pageLimit: 50,
+      maxConcurrency: 2,
+      retry429Max: 2,
+      retry429BaseDelayMs: Number(options.retry429BaseDelayMs ?? 2000),
+      pageDelayMs: Number(options.pageDelayMs ?? 300),
+      fetchFn: chosenFetchFn,
+    });
+    const res = await scanServiceAppointments({ client, onProgress, maxPages: options.maxPages || 6, pageDelayMs: options.pageDelayMs });
+    if (res.sessionExpired) {
+      const authErr = new Error("Phiên đăng nhập VinFast DMS đã hết hạn hoặc chưa đăng nhập.");
+      authErr.code = "DMS_AUTH_REQUIRED";
+      throw authErr;
+    }
+    return res;
+  }
+
   async function backupToGist({ token, gistId, payload }) {
-    return pushSnapshotToGist({ token, gistId, payload });
+    // Tuyệt đối không đẩy danh sách Lịch hẹn (có tên + SĐT KH) lên GitHub Gist
+    const safePayload = payload && typeof payload === "object" ? Object.assign({}, payload) : payload;
+    if (safePayload && "serviceAppointments" in safePayload) {
+      delete safePayload.serviceAppointments;
+    }
+    return pushSnapshotToGist({ token, gistId, payload: safePayload });
   }
 
   const engineApi = {
-    version: "1.7.3-direct",
+    version: "1.8.0-direct-appt",
     config: CONFIG,
     hasDirectBridgeSync,
     detectBridge,
     consumeStoredPayload,
     syncAllFromDms,
+    syncAppointmentsOnly,
     backupToGist,
   };
   if (typeof window !== "undefined") window.S42001DmsEngine = engineApi;

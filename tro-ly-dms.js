@@ -2360,33 +2360,89 @@
         return this.pullFromGist(true);
       }
     },
-    startRelaySync() {
+    async startRelaySync(mode = 'all') {
       const returnUrl = window.location.href;
+      const msg =
+        mode === 'appointments'
+          ? '📅 Đang mở phiên DMS để kéo Lịch hẹn (sẽ tự quay lại App)...'
+          : '⚡ Đang mở phiên DMS để kéo dữ liệu (sẽ tự quay lại App)...';
       if (window.__S42001_DMS_BRIDGE__ && typeof window.__S42001_DMS_BRIDGE__.startRelay === 'function') {
-        tlToast('⚡ Đang mở phiên DMS để kéo dữ liệu (sẽ tự quay lại App)...', 'ok');
-        window.__S42001_DMS_BRIDGE__.startRelay(returnUrl);
+        tlToast(msg, 'ok');
+        await window.__S42001_DMS_BRIDGE__.startRelay(returnUrl, mode);
         return true;
       }
       if (typeof window.postMessage === 'function') {
-        tlToast('⚡ Đang mở phiên DMS để kéo dữ liệu (sẽ tự quay lại App)...', 'ok');
-        window.postMessage({ type: 'S42001_DMS_BRIDGE_START_RELAY', returnUrl }, '*');
+        tlToast(msg, 'ok');
+        window.postMessage({ type: 'S42001_DMS_BRIDGE_START_RELAY', returnUrl, mode }, '*');
         return true;
       }
       return false;
     },
+    async syncLichHenFromDms(opts = {}) {
+      if (TL._isSyncing) return tlToast('⏳ Đang đồng bộ từ DMS, chờ vài giây...', 'warn');
+      const engine = window.S42001DmsEngine;
+      if (!engine || typeof engine.syncAppointmentsOnly !== 'function') {
+        return tlToast('⚠️ Chưa tải được bộ kết nối Lịch hẹn DMS. Thử tải lại trang.', 'err');
+      }
+      const bridgeInfo = typeof engine.detectBridge === 'function' ? await engine.detectBridge(400) : null;
+      if (!bridgeInfo) {
+        this.openSyncModal(
+          '⚠️ Chưa cài Cầu nối DMS. Bấm "⬇️ Cài / Cập nhật Cầu nối v2.0" rồi tải lại trang để kéo trực tiếp Lịch hẹn từ DMS.',
+          'warn'
+        );
+        return;
+      }
+      TL._isSyncing = true;
+      updateTroLyBadges();
+      this._setProgressBanner('📅 Đang kéo Lịch hẹn trực tiếp từ VinFast DMS...', false);
+      try {
+        const res = await engine.syncAppointmentsOnly({
+          onProgress: (m) => this._setProgressBanner('📅 ' + m, false),
+          retry429BaseDelayMs: opts.retry429BaseDelayMs,
+          pageDelayMs: opts.pageDelayMs,
+        });
+        const items = Array.isArray(res.items) ? res.items : [];
+        if (!items.length) {
+          tlToast('⚠️ Không đọc được lịch hẹn nào từ DMS (có thể chưa có lịch hoặc endpoint khác).', 'warn');
+          return;
+        }
+        const mg =
+          typeof window.applyDmsAppointments === 'function'
+            ? window.applyDmsAppointments(items, { syncToSheet: true })
+            : { total: items.length, added: items.length, updated: 0, doiGio: 0 };
+        tlToast(
+          `✅ Đã đồng bộ ${mg.total} lịch hẹn DMS (+${mg.added} mới, ${mg.updated} cập nhật${mg.doiGio ? `, 🕒 ${mg.doiGio} dời giờ` : ''})!`
+        );
+      } catch (err) {
+        if (err && err.code === 'DMS_AUTH_REQUIRED') {
+          if (bridgeInfo && bridgeInfo.supportsRelay && opts.allowRelay !== false) {
+            TL._isSyncing = false;
+            this._setProgressBanner('', true);
+            updateTroLyBadges();
+            await this.startRelaySync('appointments');
+            return;
+          }
+          this.openSyncModal(
+            '⬆️ Cần cập nhật Cầu nối DMS lên v2.0.1 để tự kéo Lịch hẹn bằng phiên Safari DMS.',
+            'warn'
+          );
+        } else {
+          tlToast('❌ Lỗi đồng bộ Lịch hẹn DMS: ' + (err?.message || err), 'err');
+        }
+      } finally {
+        TL._isSyncing = false;
+        this._setProgressBanner('', true);
+        updateTroLyBadges();
+      }
+    },
     async consumeRelayPayload() {
       const engine = window.S42001DmsEngine;
       if (!engine || typeof engine.consumeStoredPayload !== 'function') return false;
+      if (typeof window.applyDmsAppointments === 'function' && !window._appDataLoaded) return false;
       try {
         const wrapped = await engine.consumeStoredPayload();
-        if (!wrapped || !wrapped.payload) return false;
-        TL.syncPayload = wrapped.payload;
-        TL.isDemoMode = false;
-        tlPersist();
-        renderTroLyDms();
-        renderKhoXeMoi();
-        updateTroLyBadges();
-        // Dọn tham số ?dms_synced=1 khỏi thanh địa chỉ
+        if (!wrapped) return false;
+        // Dọn tham số ?dms_synced=... khỏi thanh địa chỉ
         try {
           if (window.history && typeof window.history.replaceState === 'function') {
             const u = new URL(window.location.href);
@@ -2396,13 +2452,42 @@
             }
           }
         } catch (_) {}
+
+        // Trường hợp đồng bộ riêng Lịch hẹn DMS (nhanh)
+        if (wrapped.mode === 'appointments' && Array.isArray(wrapped.appointments)) {
+          const mg =
+            typeof window.applyDmsAppointments === 'function'
+              ? window.applyDmsAppointments(wrapped.appointments, { syncToSheet: true })
+              : { total: wrapped.appointments.length, added: wrapped.appointments.length, updated: 0, doiGio: 0 };
+          if (typeof window.goPane === 'function') window.goPane('pane-lichhen');
+          tlToast(
+            `✅ Đã đồng bộ ${mg.total} lịch hẹn từ DMS (+${mg.added} mới, ${mg.updated} cập nhật${mg.doiGio ? `, 🕒 ${mg.doiGio} dời giờ` : ''})!`
+          );
+          return true;
+        }
+
+        if (!wrapped.payload) return false;
+        const appts = Array.isArray(wrapped.payload.serviceAppointments) ? wrapped.payload.serviceAppointments : [];
+        let apptMg = null;
+        if (appts.length > 0 && typeof window.applyDmsAppointments === 'function') {
+          apptMg = window.applyDmsAppointments(appts, { syncToSheet: true });
+        }
+        // Không lưu danh sách lịch hẹn (có tên/SĐT KH) trùng lặp trong localStorage của tro-ly-dms
+        const cleanPayload = Object.assign({}, wrapped.payload);
+        delete cleanPayload.serviceAppointments;
+        TL.syncPayload = cleanPayload;
+        TL.isDemoMode = false;
+        tlPersist();
+        renderTroLyDms();
+        renderKhoXeMoi();
+        updateTroLyBadges();
         const st = wrapped.stats || {};
         tlToast(
-          `✅ Đã đổ dữ liệu trực tiếp từ DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.vehicleTotal || 0} xe mới!`
+          `✅ Đã đổ dữ liệu DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W${apptMg ? ` · ${apptMg.total} lịch hẹn` : ''} · ${st.vehicleTotal || 0} xe mới!`
         );
         if (TL.gistToken && typeof engine.backupToGist === 'function') {
           engine
-            .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: wrapped.payload })
+            .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: cleanPayload })
             .then((gRes) => {
               if (gRes && gRes.gistId && gRes.gistId !== TL.gistId) {
                 TL.gistId = gRes.gistId;
@@ -2433,7 +2518,14 @@
           pageDelayMs: opts.pageDelayMs,
           detailDelayMs: opts.detailDelayMs,
         });
-        TL.syncPayload = res.payload;
+        const appts = Array.isArray(res.payload?.serviceAppointments) ? res.payload.serviceAppointments : [];
+        let apptMg = null;
+        if (appts.length > 0 && typeof window.applyDmsAppointments === 'function') {
+          apptMg = window.applyDmsAppointments(appts, { syncToSheet: true });
+        }
+        const cleanPayload = Object.assign({}, res.payload);
+        delete cleanPayload.serviceAppointments;
+        TL.syncPayload = cleanPayload;
         TL.isDemoMode = false;
         tlPersist();
         if (typeof window.closeModal === 'function') window.closeModal('modal-tl-sync');
@@ -2441,12 +2533,12 @@
         renderKhoXeMoi();
         const st = res.stats || {};
         tlToast(
-          `✅ Đã đổ dữ liệu trực tiếp từ DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.vehicleTotal || 0} xe mới!`
+          `✅ Đã đổ dữ liệu trực tiếp từ DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W${apptMg ? ` · ${apptMg.total} lịch hẹn` : ''} · ${st.vehicleTotal || 0} xe mới!`
         );
         // Nếu có cấu hình sẵn Secret Gist, tự động sao lưu ngầm để điện thoại khác mở ra cũng có bản mới nhất
         if (TL.gistToken && typeof engine.backupToGist === 'function') {
           engine
-            .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: res.payload })
+            .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: cleanPayload })
             .then((gRes) => {
               if (gRes && gRes.gistId && gRes.gistId !== TL.gistId) {
                 TL.gistId = gRes.gistId;
