@@ -845,6 +845,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
   .qt-dec{max-width:100%}
 }
 </style>
+<link rel="stylesheet" href="tro-ly-dms.css">
 </head>
 <body>
 
@@ -905,6 +906,12 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
         <span class="nav-icon">📊</span>
         <span class="nav-label">Dashboard</span>
         <span class="nav-badge hidden" id="badge-dash">0</span>
+      </div>
+      <!-- ADDED: Trợ lý Duyệt cấp 1 & Kiểm soát DMS (S42001) -->
+      <div class="nav-item" data-pane="pane-troly" onclick="goPane('pane-troly')" data-roles="admin">
+        <span class="nav-icon">🤖</span>
+        <span class="nav-label">Trợ lý Duyệt cấp 1</span>
+        <span class="nav-badge hidden" id="badge-troly">0</span>
       </div>
       <div class="sb-group">Nghiệp vụ</div>
       <div class="nav-item" data-pane="pane-cskh" onclick="goPane('pane-cskh')" data-roles="admin,cvdv,cskh,xemcvdv">
@@ -978,6 +985,12 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
       <div class="nav-item" data-pane="pane-baogia" onclick="goPane('pane-baogia')" data-roles="admin">
         <span class="nav-icon">🏷️</span>
         <span class="nav-label">Bảng Giá Bán Xe</span>
+      </div>
+      <!-- ADDED: Tổng Tồn Kho Xe Mới & Xe Đang Đặt (S42001) -->
+      <div class="nav-item" data-pane="pane-khoxemoi" onclick="goPane('pane-khoxemoi')" data-roles="admin">
+        <span class="nav-icon">🚗</span>
+        <span class="nav-label">Kho Xe Mới</span>
+        <span class="nav-badge ok hidden" id="badge-khoxemoi">0</span>
       </div>
       <div class="sb-group">Tham chiếu</div>
       <!-- ADDED: Tra cứu chính sách bảo hành VinFast (VF_HM03 31/03/2026 + VF_HM03.02 12/06/2026) -->
@@ -3869,6 +3882,12 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
         <div class="cl-tabpane" id="cl-tabpane-action" style="display:none"></div>
       </div>
 
+      <!-- ADDED: TRỢ LÝ DUYỆT CẤP 1 & KIỂM SOÁT DMS (S42001) -->
+      <div class="pane" id="pane-troly"></div>
+
+      <!-- ADDED: TỔNG TỒN KHO XE MỚI & XE ĐANG ĐẶT (BÁN HÀNG) -->
+      <div class="pane" id="pane-khoxemoi"></div>
+
     </div></div></div>
 
 <div class="overlay" id="modal-ycbh">
@@ -4930,6 +4949,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 
 <div class="toast-wrap" id="toast-wrap"></div>
 <div id="pt-tag-print"></div>
+<script src="tro-ly-dms.js"></script>
 <script>
 // ============================================================
 // QUẢN TRỊ XƯỞNG 3S — Apps Script Edition
@@ -4937,9 +4957,9 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 // Thay: localStorage → google.script.run, SCRIPT_URL fetch → không cần
 // ============================================================
 
-// ---- ROLE / PERMISSION (ĐÃ PATCH: thêm pane-rsa + edit rsa) --------------------
+// ---- ROLE / PERMISSION (ĐÃ PATCH: thêm pane-rsa + edit rsa; thêm pane-troly + pane-khoxemoi) --------------------
 const ROLE_ACCESS = {
-  admin:  {panes:['pane-dash','pane-cskh','pane-lichhen','pane-kichban','pane-ycbh','pane-bh','pane-kho','pane-vattu','pane-cktgsc','pane-pinmuon','pane-kpidxbh','pane-rsa','pane-kt','pane-import','pane-baogia','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd','pane-log','pane-chienluoc'],edit:['cskh','ycbh','bh','kho','cktgsc','rsa','kt','import','ksdh','lichtruc','pinmuon','vattu','kpidxbh']},
+  admin:  {panes:['pane-dash','pane-troly','pane-cskh','pane-lichhen','pane-kichban','pane-ycbh','pane-bh','pane-kho','pane-vattu','pane-cktgsc','pane-pinmuon','pane-kpidxbh','pane-rsa','pane-kt','pane-import','pane-baogia','pane-khoxemoi','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd','pane-log','pane-chienluoc'],edit:['cskh','ycbh','bh','kho','cktgsc','rsa','kt','import','ksdh','lichtruc','pinmuon','vattu','kpidxbh']},
   cvdv:   {panes:['pane-dash','pane-cskh','pane-lichhen','pane-kichban','pane-ycbh','pane-bh','pane-kho','pane-cktgsc','pane-pinmuon','pane-rsa','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd'],edit:['cskh','ycbh','bh','cktgsc','rsa','ksdh','lichtruc','pinmuon']},
   ketoan: {panes:['pane-dash','pane-kt','pane-vattu','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd'],edit:['kt','vattu']},
   kho:    {panes:['pane-dash','pane-kho','pane-vattu','pane-pinmuon','pane-baohanh','pane-hm55','pane-pin','pane-dongco','pane-qd'],edit:['kho','ksdh','pinmuon','vattu']},
@@ -4955,6 +4975,7 @@ let CU = null;
 const SERVER_VERSION_REQUIRED='2026-12-05-rt';
 let SERVER_VERSION_OK=true;
 let DB = {kpiDxbh:[], kpiDxbhSnap:[], kpiDxbhSettings:[], vtDanhMuc:[], vtNhap:[], vtXuat:[], vtRO:[], vtThueNgoai:[], vtCongNo:[], vtSettings:[], pinMuon:[], ycbh:[], kho:[], kt:{}, cktgsc:[], bh:[], ktbh:{}, ktrsa:{}, log:[], dms:[], lichhen:[], tonkho:[], rsa:[], cskh:[], ksdhDinhMuc:[], ksdhNgay:[], ksdhBaoHanh:[], ksdhBaoHiem:[], ksdhKhan:[], ksdhSettings:[], nghiBu:[]};
+window.DB = DB;
 let editYCBHId=null, editKhoId=null, editKtId=null, editCktgscId=null, editBHId=null, editKtType='ycbh', editRsaId=null, editCskhId=null;
 let importBuf={type:null,data:[]};
 let currentKtTab='ycbh';
@@ -5821,11 +5842,12 @@ function toast(msg,type='ok'){
   setTimeout(()=>d.remove(),3500);
 }
 
-// ---- PANE NAVIGATION (ĐÃ PATCH: thêm pane-rsa) ----------------------------------------
-const PANE_TITLES={'pane-vattu':'Vật Tư Mua Ngoài & Thuê Ngoài','pane-dash':'Dashboard','pane-cskh':'CSKH — Tiếp nhận / Lịch hẹn / Chăm sóc sau SC','pane-lichhen':'Theo dõi lịch hẹn DMS','pane-kichban':'Kịch bản gọi điện CSKH','pane-ycbh':'Hồ sơ YCBH Bảo Hành','pane-bh':'Hồ sơ Bảo Hiểm Đồng Sơn','pane-kho':'Kho Phụ Tùng','pane-cktgsc':'Cam Kết Thời Gian Sửa Chữa','pane-pinmuon':'Theo Dõi Pin Cho Mượn (VF_HM65)','pane-rsa':'Hồ Sơ Cứu Hộ (RSA)','pane-kt':'Kế Toán / Thanh Toán','pane-import':'Import Dữ Liệu','pane-baogia':'Bảng Giá Bán Xe VinFast','pane-baohanh':'Tra cứu Bảo hành','pane-hm55':'Quy Trình Chuẩn (VF_HM55)','pane-pin':'Quy Trình Pin — Sửa chữa / Mượn đổi / Thu hồi','pane-dongco':'Quy Trình Động Cơ · Hồ sơ HM63 · PDU/POD','pane-qd':'Quy Định Mốc Thời Gian','pane-log':'Lịch Sử Thao Tác','pane-chienluoc':'Chiến Lược Kinh Doanh','pane-kpidxbh':'KPI Nộp ĐXBH Đúng Hạn'};
+// ---- PANE NAVIGATION (ĐÃ PATCH: thêm pane-rsa; thêm pane-troly + pane-khoxemoi) ----------------------------------------
+const PANE_TITLES={'pane-vattu':'Vật Tư Mua Ngoài & Thuê Ngoài','pane-dash':'Dashboard','pane-troly':'Trợ lý Duyệt cấp 1 & Kiểm soát DMS','pane-cskh':'CSKH — Tiếp nhận / Lịch hẹn / Chăm sóc sau SC','pane-lichhen':'Theo dõi lịch hẹn DMS','pane-kichban':'Kịch bản gọi điện CSKH','pane-ycbh':'Hồ sơ YCBH Bảo Hành','pane-bh':'Hồ sơ Bảo Hiểm Đồng Sơn','pane-kho':'Kho Phụ Tùng','pane-cktgsc':'Cam Kết Thời Gian Sửa Chữa','pane-pinmuon':'Theo Dõi Pin Cho Mượn (VF_HM65)','pane-rsa':'Hồ Sơ Cứu Hộ (RSA)','pane-kt':'Kế Toán / Thanh Toán','pane-import':'Import Dữ Liệu','pane-baogia':'Bảng Giá Bán Xe VinFast','pane-khoxemoi':'Tổng Tồn Kho Xe Mới & Xe Đang Đặt','pane-baohanh':'Tra cứu Bảo hành','pane-hm55':'Quy Trình Chuẩn (VF_HM55)','pane-pin':'Quy Trình Pin — Sửa chữa / Mượn đổi / Thu hồi','pane-dongco':'Quy Trình Động Cơ · Hồ sơ HM63 · PDU/POD','pane-qd':'Quy Định Mốc Thời Gian','pane-log':'Lịch Sử Thao Tác','pane-chienluoc':'Chiến Lược Kinh Doanh','pane-kpidxbh':'KPI Nộp ĐXBH Đúng Hạn'};
 let activePaneId='pane-dash';
 function _renderPaneById(id){
   if(id==='pane-dash')renderDash();
+  else if(id==='pane-troly'&&typeof window.renderTroLyDms==='function')window.renderTroLyDms();
   else if(id==='pane-cskh')renderCSKH();
   else if(id==='pane-lichhen')renderLichHenPage();
   else if(id==='pane-kichban')renderKichBan();
@@ -5838,6 +5860,7 @@ function _renderPaneById(id){
   else if(id==='pane-rsa')renderRSA();
   else if(id==='pane-kt')renderKT();
   else if(id==='pane-baogia')renderBaoGia();
+  else if(id==='pane-khoxemoi'&&typeof window.renderKhoXeMoi==='function')window.renderKhoXeMoi();
   else if(id==='pane-baohanh')renderBaoHanh();
   else if(id==='pane-hm55')renderHM55();
   else if(id==='pane-pin')qtRenderLinks('pin');
@@ -7349,6 +7372,7 @@ function updateBadges(){
   const set=(id,n,warn)=>{const el=document.getElementById(id);if(!el)return;if(n){el.textContent=n;if(warn)el.classList.add('warn');else el.classList.remove('warn');el.classList.remove('hidden');}else el.classList.add('hidden');};
   set('badge-dash',alertY+alertB);set('badge-ycbh',alertY,true);set('badge-kho',khoAlert,true);set('badge-kt',ktAlert,true);set('badge-cktgsc',ckAlert,true);set('badge-rsa',rsaAlert,true);
   const bB=document.getElementById('badge-bh');if(bB){if(alertB){bB.textContent=alertB;bB.classList.remove('hidden');}else bB.classList.add('hidden');}
+  try{if(typeof window.updateTroLyBadges==='function')window.updateTroLyBadges();}catch(e){}
 }
 
 // ============================================================
