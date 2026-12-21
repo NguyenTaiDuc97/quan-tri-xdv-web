@@ -1721,7 +1721,7 @@
               <div id="tl-direct-sync-msg" class="fs11" style="display:none;padding:8px 10px;border-radius:8px;background:#fff;border:1px solid var(--border)"></div>
               <div style="display:flex;gap:8px;flex-wrap:wrap">
                 <button class="btn btn-primary" id="tl-btn-direct-sync" onclick="window.TLApp.syncDirectFromDms()">⚡ Cập nhật trực tiếp từ DMS ngay</button>
-                <a href="${TL_BRIDGE_SCRIPT_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="text-decoration:none">⬇️ Cài Cầu nối DMS (1 lần)</a>
+                <a href="${TL_BRIDGE_SCRIPT_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="text-decoration:none">⬇️ Cài / Cập nhật Cầu nối v2.0</a>
                 <a href="${TL_DMS_LOGIN_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="text-decoration:none">🔑 Mở đăng nhập DMS</a>
               </div>
             </div>
@@ -2327,10 +2327,66 @@
       const engine = window.S42001DmsEngine;
       if (engine && typeof engine.detectBridge === 'function') {
         const b = await engine.detectBridge(300);
-        if (b) return this.syncDirectFromDms({ silentOnAuthError: false });
+        if (b) return this.syncDirectFromDms({ allowRelay: false, silentOnAuthError: true });
       }
       if (TL.gistId && TL.gistToken) {
         return this.pullFromGist(true);
+      }
+    },
+    startRelaySync() {
+      const returnUrl = window.location.href;
+      if (window.__S42001_DMS_BRIDGE__ && typeof window.__S42001_DMS_BRIDGE__.startRelay === 'function') {
+        tlToast('⚡ Đang mở phiên DMS để kéo dữ liệu (sẽ tự quay lại App)...', 'ok');
+        window.__S42001_DMS_BRIDGE__.startRelay(returnUrl);
+        return true;
+      }
+      if (typeof window.postMessage === 'function') {
+        tlToast('⚡ Đang mở phiên DMS để kéo dữ liệu (sẽ tự quay lại App)...', 'ok');
+        window.postMessage({ type: 'S42001_DMS_BRIDGE_START_RELAY', returnUrl }, '*');
+        return true;
+      }
+      return false;
+    },
+    async consumeRelayPayload() {
+      const engine = window.S42001DmsEngine;
+      if (!engine || typeof engine.consumeStoredPayload !== 'function') return false;
+      try {
+        const wrapped = await engine.consumeStoredPayload();
+        if (!wrapped || !wrapped.payload) return false;
+        TL.syncPayload = wrapped.payload;
+        TL.isDemoMode = false;
+        tlPersist();
+        renderTroLyDms();
+        renderKhoXeMoi();
+        updateTroLyBadges();
+        // Dọn tham số ?dms_synced=1 khỏi thanh địa chỉ
+        try {
+          if (window.history && typeof window.history.replaceState === 'function') {
+            const u = new URL(window.location.href);
+            if (u.searchParams.has('dms_synced')) {
+              u.searchParams.delete('dms_synced');
+              window.history.replaceState({}, '', u.toString());
+            }
+          }
+        } catch (_) {}
+        const st = wrapped.stats || {};
+        tlToast(
+          `✅ Đã đổ dữ liệu trực tiếp từ DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.vehicleTotal || 0} xe mới!`
+        );
+        if (TL.gistToken && typeof engine.backupToGist === 'function') {
+          engine
+            .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: wrapped.payload })
+            .then((gRes) => {
+              if (gRes && gRes.gistId && gRes.gistId !== TL.gistId) {
+                TL.gistId = gRes.gistId;
+                tlPersist();
+              }
+            })
+            .catch(() => {});
+        }
+        return true;
+      } catch (_) {
+        return false;
       }
     },
     async syncDirectFromDms(opts = {}) {
@@ -2339,6 +2395,7 @@
       if (!engine || typeof engine.syncAllFromDms !== 'function') {
         return tlToast('⚠️ Chưa tải được bộ kết nối DMS (dms-engine.js). Thử tải lại trang.', 'err');
       }
+      const bridgeInfo = typeof engine.detectBridge === 'function' ? await engine.detectBridge(400) : null;
       TL._isSyncing = true;
       updateTroLyBadges();
       this._setProgressBanner('⚡ Đang kết nối trực tiếp tới VinFast DMS...', false);
@@ -2374,15 +2431,34 @@
       } catch (err) {
         if (err && err.code === 'BRIDGE_NOT_INSTALLED') {
           this.openSyncModal(
-            '⚠️ Trình duyệt này chưa cài Cầu nối DMS. Bấm "⬇️ Cài Cầu nối DMS (1 lần)" (Tampermonkey trên PC hoặc Stay trên iPhone Safari) rồi tải lại trang.',
+            '⚠️ Trình duyệt này chưa cài Cầu nối DMS. Bấm "⬇️ Cài / Cập nhật Cầu nối v2.0" (Tampermonkey trên PC hoặc Stay trên iPhone Safari) rồi tải lại trang.',
             'warn'
           );
         } else if (err && err.code === 'DMS_AUTH_REQUIRED') {
-          tlToast('🔑 Phiên VinFast DMS hết hạn — mở tab DMS đăng nhập lại rồi bấm Cập nhật DMS', 'warn');
-          this.openSyncModal(
-            '🔑 Phiên đăng nhập VinFast DMS chưa mở hoặc đã hết hạn. Bấm "🔑 Mở đăng nhập DMS" đăng nhập tài khoản DMS trên cùng trình duyệt, sau đó quay lại bấm "⚡ Cập nhật trực tiếp từ DMS ngay".',
-            'warn'
-          );
+          // Trên iPhone Safari (Stay), GM_xmlhttpRequest bị Apple cô lập cookie chéo tên miền -> tự chuyển qua phiên DMS (v2.0) để kéo bằng cookie Safari thật rồi tự quay lại App!
+          if (bridgeInfo && bridgeInfo.supportsRelay && opts.allowRelay !== false) {
+            TL._isSyncing = false;
+            this._setProgressBanner('', true);
+            updateTroLyBadges();
+            this.startRelaySync();
+            return;
+          }
+          if (opts.silentOnAuthError) return;
+          if (bridgeInfo && !bridgeInfo.supportsRelay) {
+            tlToast('⬆️ Cần nâng cấp Cầu nối DMS lên v2.0 để chạy mượt trên iPhone Safari/Stay!', 'warn');
+            this.openSyncModal(
+              '⬆️ Cầu nối trên trình duyệt anh đang là bản cũ v' +
+                (bridgeInfo.version || '1.0.0') +
+                ' (iPhone Safari/Stay chặn cookie chéo tên miền). Bấm "⬇️ Cài / Cập nhật Cầu nối v2.0" bên dưới để cập nhật trong Stay, tải lại trang App rồi bấm "⚡ Cập nhật DMS" — hệ thống sẽ tự kéo dữ liệu trực tiếp từ phiên DMS và quay lại App!',
+              'warn'
+            );
+          } else {
+            tlToast('🔑 Phiên VinFast DMS hết hạn — bấm Cập nhật DMS để đăng nhập & kéo dữ liệu', 'warn');
+            this.openSyncModal(
+              '🔑 Phiên đăng nhập VinFast DMS chưa mở hoặc đã hết hạn. Bấm "⚡ Cập nhật trực tiếp từ DMS ngay" để chuyển sang DMS đăng nhập (xong sẽ tự kéo dữ liệu và quay lại App).',
+              'warn'
+            );
+          }
         } else {
           tlToast('❌ Lỗi cập nhật trực tiếp DMS: ' + (err?.message || err), 'err');
           this.openSyncModal('❌ Lỗi đọc dữ liệu DMS: ' + (err?.message || err), 'err');
@@ -2554,12 +2630,16 @@
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('s42001-dms-bridge-ready', () => {
       updateTroLyBadges();
+      window.TLApp.consumeRelayPayload();
       if (document.getElementById('dash-troly-summary')) renderTroLyDms();
     });
   }
   if (window.S42001DmsEngine && typeof window.S42001DmsEngine.detectBridge === 'function') {
-    window.S42001DmsEngine.detectBridge(300).then((b) => {
-      if (b) updateTroLyBadges();
+    window.S42001DmsEngine.detectBridge(350).then((b) => {
+      if (b) {
+        updateTroLyBadges();
+        window.TLApp.consumeRelayPayload();
+      }
     });
   }
 })();

@@ -9897,12 +9897,15 @@ async function scanVehicleStock(options = {}) {
         clearTimeout(timer);
         window.removeEventListener("message", onMsg);
         _postMsgBridgeVersion = ev.data.version || "1.0.0";
-        resolve({ version: _postMsgBridgeVersion, mode: "postMessage" });
+        _postMsgSupportsRelay = Boolean(ev.data.supportsRelay);
+        resolve({ version: _postMsgBridgeVersion, supportsRelay: _postMsgSupportsRelay, mode: "postMessage" });
       }
       window.addEventListener("message", onMsg);
       window.postMessage({ type: "S42001_DMS_BRIDGE_PING", reqId }, "*");
     });
   }
+
+  let _postMsgSupportsRelay = false;
 
   function hasDirectBridgeSync() {
     return Boolean(
@@ -9913,12 +9916,41 @@ async function scanVehicleStock(options = {}) {
 
   async function detectBridge(timeoutMs = 350) {
     if (typeof window !== "undefined" && window.__S42001_DMS_BRIDGE__ && typeof window.__S42001_DMS_BRIDGE__.get === "function") {
-      return { version: window.__S42001_DMS_BRIDGE__.version || "1.0.0", mode: "direct" };
+      return {
+        version: window.__S42001_DMS_BRIDGE__.version || "1.0.0",
+        supportsRelay: Boolean(window.__S42001_DMS_BRIDGE__.supportsRelay),
+        mode: "direct",
+      };
     }
     if (_postMsgBridgeVersion) {
-      return { version: _postMsgBridgeVersion, mode: "postMessage" };
+      return { version: _postMsgBridgeVersion, supportsRelay: _postMsgSupportsRelay, mode: "postMessage" };
     }
     return detectPostMessageBridge(timeoutMs);
+  }
+
+  async function consumeStoredPayload() {
+    if (typeof window !== "undefined" && window.__S42001_DMS_BRIDGE__ && typeof window.__S42001_DMS_BRIDGE__.consumePayload === "function") {
+      return window.__S42001_DMS_BRIDGE__.consumePayload();
+    }
+    return new Promise((resolve) => {
+      if (typeof window === "undefined" || typeof window.postMessage !== "function") {
+        resolve(null);
+        return;
+      }
+      const reqId = "consume_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onMsg);
+        resolve(null);
+      }, 600);
+      function onMsg(ev) {
+        if (ev.source !== window || !ev.data || ev.data.type !== "S42001_DMS_BRIDGE_PAYLOAD_RES" || ev.data.reqId !== reqId) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        resolve(ev.data.payload || null);
+      }
+      window.addEventListener("message", onMsg);
+      window.postMessage({ type: "S42001_DMS_BRIDGE_CONSUME_PAYLOAD", reqId }, "*");
+    });
   }
 
   function bridgeGetRaw(url, opts = {}) {
@@ -9978,11 +10010,23 @@ async function scanVehicleStock(options = {}) {
    */
   async function syncAllFromDms(options = {}) {
     const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
-    const bridge = await detectBridge(450);
-    if (!bridge) {
-      const err = new Error("Chưa cài Cầu nối DMS (dms-bridge.user.js) trên trình duyệt này.");
-      err.code = "BRIDGE_NOT_INSTALLED";
-      throw err;
+    let chosenFetchFn = null;
+    let bridge = null;
+    if (options.useNativeFetch) {
+      chosenFetchFn = typeof options.fetchFn === "function"
+        ? options.fetchFn
+        : (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+      if (!chosenFetchFn) throw new Error("Không tìm thấy fetch() trên trang DMS.");
+    } else if (typeof options.fetchFn === "function") {
+      chosenFetchFn = options.fetchFn;
+    } else {
+      bridge = await detectBridge(450);
+      if (!bridge) {
+        const err = new Error("Chưa cài Cầu nối DMS (dms-bridge.user.js) trên trình duyệt này.");
+        err.code = "BRIDGE_NOT_INSTALLED";
+        throw err;
+      }
+      chosenFetchFn = bridgeFetch;
     }
 
     const client = createDmsClient({
@@ -9992,7 +10036,7 @@ async function scanVehicleStock(options = {}) {
       retry429Max: 3,
       retry429BaseDelayMs: Number(options.retry429BaseDelayMs ?? 2500),
       pageDelayMs: Number(options.pageDelayMs ?? 350),
-      fetchFn: bridgeFetch,
+      fetchFn: chosenFetchFn,
     });
 
     // Bước 0: Kiểm tra nhanh phiên đăng nhập DMS trước khi quét 5 phân hệ
@@ -10152,12 +10196,15 @@ async function scanVehicleStock(options = {}) {
     return pushSnapshotToGist({ token, gistId, payload });
   }
 
-  window.S42001DmsEngine = {
-    version: "1.7.2-direct",
+  const engineApi = {
+    version: "1.7.3-direct",
     config: CONFIG,
     hasDirectBridgeSync,
     detectBridge,
+    consumeStoredPayload,
     syncAllFromDms,
     backupToGist,
   };
+  if (typeof window !== "undefined") window.S42001DmsEngine = engineApi;
+  if (typeof globalThis !== "undefined") globalThis.S42001DmsEngine = engineApi;
 })();
