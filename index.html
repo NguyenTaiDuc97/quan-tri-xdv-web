@@ -886,7 +886,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
     <span class="tb-sync" id="sync-status">☁️ Chế độ offline</span>
     <div class="tb-right">
       <select class="fi btn-sm month-filter-sel" id="month-filter" onchange="onMonthFilterChange()" title="Lọc dữ liệu theo tháng — giảm tải hiển thị"></select>
-      <button class="btn btn-ghost btn-sm" id="btn-dms-sync" onclick="window.TLApp&&window.TLApp.openSyncModal()" data-roles="admin" title="Đồng bộ dữ liệu DMS (Gist / JSON)">☁️ <span class="hide-mobile">DMS</span></button>
+      <button class="btn btn-ghost btn-sm" id="btn-dms-sync" onclick="window.TLApp&&window.TLApp.quickSyncDms()" data-roles="admin" title="Cập nhật trực tiếp dữ liệu từ VinFast DMS">⚡ <span class="hide-mobile">Cập nhật DMS</span></button>
       <button class="btn btn-ghost btn-sm" onclick="refreshData()" title="Đồng bộ">🔄 <span class="hide-mobile">Tải lại</span></button>
       <div class="user-pill" id="user-pill"></div>
     </div>
@@ -4958,6 +4958,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 
 <div class="toast-wrap" id="toast-wrap"></div>
 <div id="pt-tag-print"></div>
+<script src="dms-engine.js"></script>
 <script src="tro-ly-dms.js"></script>
 <script>
 // ============================================================
@@ -5489,6 +5490,7 @@ function refreshData(){
   const curMod=(activePaneId==='pane-kho'&&currentKhoTab==='congcu')?'ksdh':modMap[activePaneId];
   _loadAllData(true,true);
   if(curMod)_ensureModuleLoaded(curMod,true);
+  if(CU&&CU.role==='admin'&&window.TLApp&&typeof window.TLApp.autoSyncOnRefresh==='function')window.TLApp.autoSyncOnRefresh();
 }
 
 // ---- INDEX MAP O(1) + FAST SEARCH MATCH ----

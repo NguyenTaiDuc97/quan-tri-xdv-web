@@ -7,6 +7,8 @@
 
   const TL_STORAGE_KEY = 's42001_xdv3s_troly_v1';
   const TL_USERSCRIPT_URL = 'https://nguyentaiduc97.github.io/tro-ly-duyet-cap-1-s42001/tro-ly-duyet-cap-1.user.js';
+  const TL_BRIDGE_SCRIPT_URL = 'dms-bridge.user.js';
+  const TL_DMS_LOGIN_URL = 'https://dealer-portal.vinfast.com/';
   const TL_DEALER_GMAPS_DEST = 'VinFast+Huy+Tiến+Dũng+-+Sa+Đéc,+48+QL80,+Sa+Đéc';
   const TL_MS_DAY = 24 * 60 * 60 * 1000;
 
@@ -565,10 +567,22 @@
   // ============================================================
   // RENDER: TRỢ LÝ DUYỆT CẤP 1 — Nhúng trực tiếp vào App 3S (Dashboard / YCBH / Kho PT / Cứu Hộ)
   // ============================================================
+  function hasBridgeNow() {
+    return Boolean(
+      typeof window.S42001DmsEngine === 'object' &&
+        window.S42001DmsEngine &&
+        typeof window.S42001DmsEngine.hasDirectBridgeSync === 'function' &&
+        window.S42001DmsEngine.hasDirectBridgeSync()
+    );
+  }
+
   function renderCompactSyncBar(data) {
+    const bridgeOk = hasBridgeNow();
     const syncLabel = data.hasSync
-      ? `${TL.isDemoMode ? '🧪 Đang xem dữ liệu mẫu minh họa' : '✅ Đã đồng bộ DMS'}${data.syncedAt ? ` lúc ${new Date(data.syncedAt).toLocaleString('vi-VN')}` : ''}`
-      : '📊 Đang phân tích dữ liệu nội bộ App 3S (chưa nạp gói DMS live)';
+      ? `${TL.isDemoMode ? '🧪 Đang xem dữ liệu mẫu minh họa' : data.syncPayload?.syncSource === 'direct_dms_bridge' ? '⚡ Đã cập nhật trực tiếp từ DMS' : '✅ Đã đồng bộ DMS'}${data.syncedAt ? ` lúc ${new Date(data.syncedAt).toLocaleString('vi-VN')}` : ''}`
+      : bridgeOk
+        ? '⚡ Cầu nối DMS sẵn sàng — bấm Cập nhật DMS để đổ dữ liệu trực tiếp'
+        : '📊 Đang phân tích dữ liệu nội bộ App 3S (cài Cầu nối DMS để đổ dữ liệu trực tiếp 1 chạm)';
     return `
       <div class="card" style="padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <div class="fs11 fc-muted" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -576,7 +590,8 @@
           ${TL.isDemoMode ? `<button class="btn btn-ghost btn-xs" onclick="window.TLApp.clearSync()">✕ Tắt mẫu</button>` : ''}
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-          <button class="btn btn-primary btn-sm" onclick="window.TLApp.openSyncModal()">☁️ Đồng bộ DMS</button>
+          <button class="btn btn-primary btn-sm" onclick="window.TLApp.quickSyncDms()">⚡ Cập nhật DMS</button>
+          <button class="btn btn-ghost btn-sm" onclick="window.TLApp.openSyncModal()" title="Cài cầu nối trực tiếp DMS / cấu hình đồng bộ">⚙️ Kết nối</button>
           <button class="btn btn-ghost btn-sm" onclick="window.TLApp.copyMorningZalo()">📋 Giao việc sáng</button>
           <button class="btn btn-ghost btn-sm" onclick="window.TLApp.exportAllExcel()">📥 Xuất Excel</button>
         </div>
@@ -589,9 +604,12 @@
     const redClaims = allClaims.filter((x) => x.verdict === 'CHƯA ĐỦ').length;
     const overdueWo = data.woMissing.filter((x) => x.remainingDays < 0).length;
     const v = getCombinedVehicles();
+    const bridgeOk = hasBridgeNow();
     const syncLabel = data.hasSync
-      ? `${TL.isDemoMode ? '🧪 Dữ liệu mẫu' : '✅ DMS Live'}${data.syncedAt ? ` · ${new Date(data.syncedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : ''}`
-      : '📊 Đọc từ DB nội bộ App 3S';
+      ? `${TL.isDemoMode ? '🧪 Dữ liệu mẫu' : '⚡ DMS Trực tiếp'}${data.syncedAt ? ` · ${new Date(data.syncedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : ''}`
+      : bridgeOk
+        ? '🟢 Cầu nối DMS sẵn sàng'
+        : '📊 DB nội bộ · Chưa bật cầu nối DMS';
 
     return `
       <div class="card mb12">
@@ -600,7 +618,8 @@
           <span class="fs11 fc-muted">${tlEsc(syncLabel)}</span>
           ${TL.isDemoMode ? `<button class="btn btn-ghost btn-xs" onclick="window.TLApp.clearSync()">✕ Tắt mẫu</button>` : ''}
           <div style="flex:1"></div>
-          <button class="btn btn-primary btn-sm" onclick="window.TLApp.openSyncModal()">☁️ Đồng bộ DMS</button>
+          <button class="btn btn-primary btn-sm" onclick="window.TLApp.quickSyncDms()">⚡ Cập nhật DMS</button>
+          <button class="btn btn-ghost btn-sm" onclick="window.TLApp.openSyncModal()" title="Cài đặt cầu nối DMS">⚙️ Kết nối</button>
           <button class="btn btn-ghost btn-sm" onclick="window.TLApp.copyMorningZalo()">📋 Giao việc sáng</button>
           <button class="btn btn-ghost btn-sm" onclick="window.TLApp.exportAllExcel()">📥 Xuất Excel</button>
         </div>
@@ -1635,7 +1654,7 @@
           </div>
           <div class="tl-hero-actions">
             <button class="tl-btn-hero tl-btn-solid" onclick="window.TLApp.openAddVehicleModal()">＋ Thêm xe / đơn đặt</button>
-            <button class="tl-btn-hero" onclick="window.TLApp.openSyncModal()">☁️ Đồng bộ DMS</button>
+            <button class="tl-btn-hero" onclick="window.TLApp.quickSyncDms()">⚡ Cập nhật DMS</button>
             <button class="tl-btn-hero" onclick="window.TLApp.copyVehZalo()">📋 Báo cáo Zalo</button>
             <button class="tl-btn-hero" onclick="window.TLApp.exportVehExcel()">📥 Xuất Excel</button>
           </div>
@@ -1685,36 +1704,52 @@
       m1.innerHTML = `
         <div class="modal modal-lg">
           <div class="modal-hdr">
-            <span class="modal-title">☁️ Đồng bộ dữ liệu từ Trợ lý DMS VinFast (S42001)</span>
+            <span class="modal-title">⚡ Kết nối trực tiếp VinFast DMS (S42001)</span>
             <span class="modal-close" onclick="closeModal('modal-tl-sync')">✕</span>
           </div>
           <div class="modal-body">
-            <div class="tl-callout" style="margin-bottom:14px">
-              <div>
-                <strong>🔒 An toàn 100% chỉ đọc DMS:</strong> Trợ lý Userscript chạy trên trình duyệt đã đăng nhập DMS đẩy dữ liệu sang đây qua <strong>Secret GitHub Gist</strong> hoặc <strong>Copy / Dán JSON</strong> — không lưu mật khẩu DMS.
+            <div class="tl-callout" style="margin-bottom:14px;flex-direction:column;align-items:stretch;gap:10px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <div>
+                  <strong>⚡ Cách 1 (Khuyên dùng): Kết nối TRỰC TIẾP VinFast DMS — 1 chạm tự đổ dữ liệu về App</strong>
+                  <div class="fs11 fc-muted" style="margin-top:3px">
+                    Chỉ cần cài <strong>Cầu nối chỉ đọc (GET-only)</strong> 1 lần duy nhất (Tampermonkey trên PC hoặc Stay trên iPhone Safari) và đăng nhập DMS trên cùng trình duyệt. Sau đó bấm <strong>⚡ Cập nhật DMS</strong> hoặc <strong>🔄 Tải lại</strong> ngay trên App — dữ liệu tự đổ thẳng về, không cần mở tab DMS hay copy/Gist.
+                  </div>
+                </div>
+                <span id="tl-bridge-status" class="tl-tag gray">Đang kiểm tra cầu nối...</span>
               </div>
-              <a href="${TL_USERSCRIPT_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="text-decoration:none">⬇️ Cài / Cập nhật Userscript DMS</a>
+              <div id="tl-direct-sync-msg" class="fs11" style="display:none;padding:8px 10px;border-radius:8px;background:#fff;border:1px solid var(--border)"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-primary" id="tl-btn-direct-sync" onclick="window.TLApp.syncDirectFromDms()">⚡ Cập nhật trực tiếp từ DMS ngay</button>
+                <a href="${TL_BRIDGE_SCRIPT_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="text-decoration:none">⬇️ Cài Cầu nối DMS (1 lần)</a>
+                <a href="${TL_DMS_LOGIN_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="text-decoration:none">🔑 Mở đăng nhập DMS</a>
+              </div>
             </div>
 
-            <div class="form-grid g2 mb12">
-              <div class="form-group">
-                <label class="form-label">GitHub Gist ID (đồng bộ tự động)</label>
-                <input class="fi mono" id="tl-sync-gist-id" placeholder="Dán Gist ID từ tab Cấu hình Userscript">
+            <div style="border-top:1px solid var(--border);padding-top:14px;margin-bottom:14px">
+              <div class="fw7 fs12" style="margin-bottom:6px">☁️ Cách 2 (Dự phòng / đồng bộ sang điện thoại không cài Cầu nối): Secret GitHub Gist</div>
+              <div class="fs11 fc-muted" style="margin-bottom:10px">Nếu điền sẵn Gist ID &amp; Token ở đây, mỗi lần anh bấm <strong>⚡ Cập nhật DMS</strong> trên máy tính, App sẽ tự động lưu thêm bản mới nhất lên Secret Gist để mở trên điện thoại khác cũng xem được ngay.</div>
+              <div class="form-grid g2 mb12">
+                <div class="form-group">
+                  <label class="form-label">GitHub Gist ID</label>
+                  <input class="fi mono" id="tl-sync-gist-id" placeholder="Tự động điền khi sao lưu Gist lần đầu">
+                </div>
+                <div class="form-group">
+                  <label class="form-label">GitHub Token (chỉ cần quyền gist)</label>
+                  <input type="password" class="fi mono" id="tl-sync-gist-token" placeholder="ghp_... hoặc github_pat_...">
+                </div>
               </div>
-              <div class="form-group">
-                <label class="form-label">GitHub Token (quyền gist)</label>
-                <input type="password" class="fi mono" id="tl-sync-gist-token" placeholder="ghp_... hoặc github_pat_...">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn btn-ghost" onclick="window.TLApp.pullFromGist()">🔄 Tải mới nhất từ Secret Gist</button>
+                <button class="btn btn-ghost" onclick="window.TLApp.loadDemoData()">🧪 Nạp dữ liệu mẫu xem thử</button>
+                <button class="btn btn-ghost" onclick="window.TLApp.clearSync()">🗑️ Xóa bản đang lưu</button>
+                <a href="${TL_USERSCRIPT_URL}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="text-decoration:none">↗ Userscript DMS đầy đủ</a>
               </div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
-              <button class="btn btn-primary" onclick="window.TLApp.pullFromGist()">🔄 Tải mới nhất từ Secret Gist</button>
-              <button class="btn btn-ghost" onclick="window.TLApp.loadDemoData()">🧪 Nạp dữ liệu mẫu xem thử giao diện</button>
-              <button class="btn btn-ghost" onclick="window.TLApp.clearSync()">🗑️ Xóa bản đồng bộ đang lưu</button>
             </div>
 
             <div style="border-top:1px solid var(--border);padding-top:14px">
-              <label class="form-label">Hoặc dán trực tiếp gói JSON từ nút "Copy gói dữ liệu" trên Userscript DMS:</label>
-              <textarea class="tl-zalo-ta mono" id="tl-sync-json-input" rows="5" placeholder='{"schemaVersion":2,"dealerCode":"S42001",...}'></textarea>
+              <label class="form-label">Hoặc dán trực tiếp gói JSON đồng bộ:</label>
+              <textarea class="tl-zalo-ta mono" id="tl-sync-json-input" rows="4" placeholder='{"schemaVersion":2,"dealerCode":"S42001",...}'></textarea>
               <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
                 <button class="btn btn-primary btn-sm" onclick="window.TLApp.importPastedJson()">✅ Nạp gói JSON này</button>
               </div>
@@ -2014,11 +2049,19 @@
 
       const syncBtn = document.getElementById('btn-dms-sync');
       if (syncBtn) {
-        syncBtn.innerHTML = TL.syncPayload
-          ? TL.isDemoMode
-            ? '🧪 <span class="hide-mobile">DMS mẫu</span>'
-            : '✅ <span class="hide-mobile">DMS</span>'
-          : '☁️ <span class="hide-mobile">DMS</span>';
+        if (TL._isSyncing) {
+          syncBtn.innerHTML = '⏳ <span class="hide-mobile">Đang đọc DMS...</span>';
+        } else if (hasBridgeNow()) {
+          syncBtn.innerHTML = TL.syncPayload && !TL.isDemoMode
+            ? '⚡ <span class="hide-mobile">Cập nhật DMS</span>'
+            : '⚡ <span class="hide-mobile">Cập nhật DMS</span>';
+        } else {
+          syncBtn.innerHTML = TL.syncPayload
+            ? TL.isDemoMode
+              ? '🧪 <span class="hide-mobile">DMS mẫu</span>'
+              : '✅ <span class="hide-mobile">DMS</span>'
+            : '☁️ <span class="hide-mobile">Kết nối DMS</span>';
+        }
       }
     } catch (_) {
       // ignore badge errors before DOM ready
@@ -2203,17 +2246,160 @@
       window.XLSX.writeFile(wb, `S42001_TroLyDuyetCap1_${new Date().toISOString().slice(0, 10)}.xlsx`);
       tlToast('✅ Đã xuất file Excel Trợ lý Duyệt cấp 1!');
     },
-    openSyncModal() {
+    openSyncModal(noticeMsg, noticeTone) {
       ensureModals();
       const idEl = document.getElementById('tl-sync-gist-id');
       const tokEl = document.getElementById('tl-sync-gist-token');
       if (idEl) idEl.value = TL.gistId;
       if (tokEl) tokEl.value = TL.gistToken;
+      const msgEl = document.getElementById('tl-direct-sync-msg');
+      if (msgEl) {
+        if (noticeMsg) {
+          msgEl.style.display = 'block';
+          msgEl.style.borderColor = noticeTone === 'err' ? 'var(--danger)' : noticeTone === 'warn' ? 'var(--warn)' : 'var(--vf)';
+          msgEl.style.color = noticeTone === 'err' ? 'var(--danger)' : noticeTone === 'warn' ? 'var(--warn)' : 'var(--text)';
+          msgEl.textContent = noticeMsg;
+        } else {
+          msgEl.style.display = 'none';
+          msgEl.textContent = '';
+        }
+      }
       if (typeof window.openModal === 'function') window.openModal('modal-tl-sync');
+      this.refreshBridgeStatus();
     },
-    async pullFromGist() {
-      const gistId = (document.getElementById('tl-sync-gist-id')?.value || '').trim();
-      const token = (document.getElementById('tl-sync-gist-token')?.value || '').trim();
+    async refreshBridgeStatus() {
+      const badge = document.getElementById('tl-bridge-status');
+      if (!badge) return;
+      if (!window.S42001DmsEngine || typeof window.S42001DmsEngine.detectBridge !== 'function') {
+        badge.className = 'tl-tag warn';
+        badge.textContent = '⚠️ Chưa nạp dms-engine.js';
+        return;
+      }
+      const b = await window.S42001DmsEngine.detectBridge(400);
+      if (b) {
+        badge.className = 'tl-tag ok';
+        badge.textContent = `✅ Cầu nối sẵn sàng (v${b.version || '1.0'})`;
+      } else {
+        badge.className = 'tl-tag warn';
+        badge.textContent = '⚠️ Chưa cài Cầu nối trên trình duyệt này';
+      }
+      updateTroLyBadges();
+    },
+    _setProgressBanner(text, done) {
+      let el = document.getElementById('tl-live-progress');
+      if (done) {
+        if (el) el.remove();
+        return;
+      }
+      if (!el && document.body) {
+        el = document.createElement('div');
+        el.id = 'tl-live-progress';
+        el.style.cssText =
+          'position:fixed;bottom:18px;left:18px;z-index:210;background:#0b2c68;color:#fff;padding:10px 14px;border-radius:12px;font-size:12px;font-weight:600;box-shadow:0 10px 26px rgba(0,0,0,.22);max-width:420px;display:flex;align-items:center;gap:8px';
+        document.body.appendChild(el);
+      }
+      if (el) el.textContent = text;
+      const modalMsg = document.getElementById('tl-direct-sync-msg');
+      if (modalMsg) {
+        modalMsg.style.display = 'block';
+        modalMsg.style.borderColor = 'var(--vf)';
+        modalMsg.style.color = 'var(--text)';
+        modalMsg.textContent = text;
+      }
+    },
+    async quickSyncDms() {
+      if (TL._isSyncing) return tlToast('⏳ Đang đọc dữ liệu trực tiếp từ DMS, chờ vài giây...', 'warn');
+      const engine = window.S42001DmsEngine;
+      if (engine && typeof engine.detectBridge === 'function') {
+        const b = await engine.detectBridge(350);
+        if (b) return this.syncDirectFromDms();
+      }
+      if (TL.gistId && TL.gistToken) {
+        return this.pullFromGist(true);
+      }
+      this.openSyncModal(
+        '👉 Để bấm Cập nhật là dữ liệu DMS tự đổ thẳng về App: bấm "⬇️ Cài Cầu nối DMS (1 lần)" rồi đăng nhập VinFast DMS trên cùng trình duyệt.',
+        'info'
+      );
+    },
+    async autoSyncOnRefresh() {
+      if (TL._isSyncing) return;
+      const engine = window.S42001DmsEngine;
+      if (engine && typeof engine.detectBridge === 'function') {
+        const b = await engine.detectBridge(300);
+        if (b) return this.syncDirectFromDms({ silentOnAuthError: false });
+      }
+      if (TL.gistId && TL.gistToken) {
+        return this.pullFromGist(true);
+      }
+    },
+    async syncDirectFromDms(opts = {}) {
+      if (TL._isSyncing) return;
+      const engine = window.S42001DmsEngine;
+      if (!engine || typeof engine.syncAllFromDms !== 'function') {
+        return tlToast('⚠️ Chưa tải được bộ kết nối DMS (dms-engine.js). Thử tải lại trang.', 'err');
+      }
+      TL._isSyncing = true;
+      updateTroLyBadges();
+      this._setProgressBanner('⚡ Đang kết nối trực tiếp tới VinFast DMS...', false);
+      try {
+        const res = await engine.syncAllFromDms({
+          onProgress: (msg) => this._setProgressBanner('⚡ ' + msg, false),
+          retry429BaseDelayMs: opts.retry429BaseDelayMs,
+          pageDelayMs: opts.pageDelayMs,
+          detailDelayMs: opts.detailDelayMs,
+        });
+        TL.syncPayload = res.payload;
+        TL.isDemoMode = false;
+        tlPersist();
+        if (typeof window.closeModal === 'function') window.closeModal('modal-tl-sync');
+        renderTroLyDms();
+        renderKhoXeMoi();
+        const st = res.stats || {};
+        tlToast(
+          `✅ Đã đổ dữ liệu trực tiếp từ DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.vehicleTotal || 0} xe mới!`
+        );
+        // Nếu có cấu hình sẵn Secret Gist, tự động sao lưu ngầm để điện thoại khác mở ra cũng có bản mới nhất
+        if (TL.gistToken && typeof engine.backupToGist === 'function') {
+          engine
+            .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: res.payload })
+            .then((gRes) => {
+              if (gRes && gRes.gistId && gRes.gistId !== TL.gistId) {
+                TL.gistId = gRes.gistId;
+                tlPersist();
+              }
+            })
+            .catch(() => {});
+        }
+      } catch (err) {
+        if (err && err.code === 'BRIDGE_NOT_INSTALLED') {
+          this.openSyncModal(
+            '⚠️ Trình duyệt này chưa cài Cầu nối DMS. Bấm "⬇️ Cài Cầu nối DMS (1 lần)" (Tampermonkey trên PC hoặc Stay trên iPhone Safari) rồi tải lại trang.',
+            'warn'
+          );
+        } else if (err && err.code === 'DMS_AUTH_REQUIRED') {
+          tlToast('🔑 Phiên VinFast DMS hết hạn — mở tab DMS đăng nhập lại rồi bấm Cập nhật DMS', 'warn');
+          this.openSyncModal(
+            '🔑 Phiên đăng nhập VinFast DMS chưa mở hoặc đã hết hạn. Bấm "🔑 Mở đăng nhập DMS" đăng nhập tài khoản DMS trên cùng trình duyệt, sau đó quay lại bấm "⚡ Cập nhật trực tiếp từ DMS ngay".',
+            'warn'
+          );
+        } else {
+          tlToast('❌ Lỗi cập nhật trực tiếp DMS: ' + (err?.message || err), 'err');
+          this.openSyncModal('❌ Lỗi đọc dữ liệu DMS: ' + (err?.message || err), 'err');
+        }
+      } finally {
+        TL._isSyncing = false;
+        this._setProgressBanner('', true);
+        updateTroLyBadges();
+      }
+    },
+    async pullFromGist(useSaved) {
+      const gistId = useSaved
+        ? String(TL.gistId || '').trim()
+        : (document.getElementById('tl-sync-gist-id')?.value || TL.gistId || '').trim();
+      const token = useSaved
+        ? String(TL.gistToken || '').trim()
+        : (document.getElementById('tl-sync-gist-token')?.value || TL.gistToken || '').trim();
       if (!gistId || !token) return tlToast('⚠️ Vui lòng nhập đủ Gist ID và GitHub Token', 'warn');
       TL.gistId = gistId;
       TL.gistToken = token;
@@ -2364,4 +2550,16 @@
   window.renderTroLyDms = renderTroLyDms;
   window.renderKhoXeMoi = renderKhoXeMoi;
   window.updateTroLyBadges = updateTroLyBadges;
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('s42001-dms-bridge-ready', () => {
+      updateTroLyBadges();
+      if (document.getElementById('dash-troly-summary')) renderTroLyDms();
+    });
+  }
+  if (window.S42001DmsEngine && typeof window.S42001DmsEngine.detectBridge === 'function') {
+    window.S42001DmsEngine.detectBridge(300).then((b) => {
+      if (b) updateTroLyBadges();
+    });
+  }
 })();
