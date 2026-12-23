@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         S42001 – Cầu nối trực tiếp DMS ↔ Quản trị XDV 3S (Chỉ đọc GET)
 // @namespace    https://github.com/NguyenTaiDuc97/quan-tri-xdv-web
-// @version      2.0.1
-// @description  Cầu nối CHỈ ĐỌC (GET-only) giữa VinFast DMS và App Quản trị XDV 3S — hỗ trợ cả PC (Tampermonkey) và iPhone Safari (Stay). Tự đổ WC/WT, WO tồn W, Doanh thu, Phụ tùng VOR, Kho Xe Mới và Lịch hẹn DMS.
+// @version      2.0.2
+// @description  Cầu nối CHỈ ĐỌC (GET-only) giữa VinFast DMS và App Quản trị XDV 3S — hỗ trợ cả PC (Tampermonkey) và iPhone Safari (Stay). Tự đổ WC/WT, WO tồn W, Doanh thu, Phụ tùng VOR, Kho Xe Mới, Lịch hẹn & Đối soát Kế toán DMS.
 // @author       XDV VinFast Huy Tiến Dũng Sa Đéc (S42001)
 // @match        https://nguyentaiduc97.github.io/quan-tri-xdv-web/*
 // @match        https://dealer-portal.vinfast.com/*
 // @match        http://localhost/*
 // @match        http://127.0.0.1/*
-// @require      https://nguyentaiduc97.github.io/quan-tri-xdv-web/dms-engine.js?v=2.0.1
+// @require      https://nguyentaiduc97.github.io/quan-tri-xdv-web/dms-engine.js?v=2.0.2
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
@@ -25,7 +25,7 @@
 (function () {
   'use strict';
 
-  const BRIDGE_VERSION = '2.0.1';
+  const BRIDGE_VERSION = '2.0.2';
   const ALLOWED_PREFIX = 'https://dealer-portal-api.vinfast.com/';
   const KEY_PENDING = 's42001_relay_pending_v2';
   const KEY_PAYLOAD = 's42001_direct_payload_v2';
@@ -215,10 +215,13 @@
       }
 
       const isApptOnly = mode === 'appointments' && typeof engine.syncAppointmentsOnly === 'function';
+      const isAccOnly = mode === 'accounting' && typeof engine.syncAccountingOnly === 'function';
       setBanner(
         isApptOnly
           ? '📅 Đang kéo trực tiếp Lịch hẹn dịch vụ từ VinFast DMS (chỉ đọc GET)...'
-          : '⚡ Đang đọc dữ liệu trực tiếp từ phiên VinFast DMS (chỉ đọc GET)...',
+          : isAccOnly
+            ? '💳 Đang kéo trực tiếp WO quyết toán, Bảng kê WCS & Đơn PT từ VinFast DMS cho Kế toán...'
+            : '⚡ Đang đọc dữ liệu trực tiếp từ phiên VinFast DMS (chỉ đọc GET)...',
         false
       );
       try {
@@ -244,6 +247,30 @@
             `✅ Đã kéo xong ${(apptRes.items || []).length} lịch hẹn từ DMS! Đang quay lại trang Lịch hẹn...`,
             false
           );
+        } else if (isAccOnly) {
+          const accRes = await engine.syncAccountingOnly({
+            useNativeFetch: true,
+            onProgress: (m) => {
+              if (!cancelled) setBanner('💳 ' + m, false);
+            },
+          });
+          if (cancelled) return;
+          await gmSet(
+            KEY_PAYLOAD,
+            JSON.stringify({
+              syncedAt: new Date().toISOString(),
+              mode: 'accounting',
+              accountingDms: accRes.accountingDms,
+              dailyRevenue: accRes.dailyRevenue || null,
+              stats: accRes.stats,
+            })
+          );
+          await gmDel(KEY_PENDING);
+          const st = accRes.stats || {};
+          setBanner(
+            `✅ Đã kéo xong dữ liệu Kế toán DMS: ${st.accountingWoCount || 0} WO quyết toán · ${st.accountingWcsCount || 0} bảng kê WCS · ${st.accountingPoCount || 0} đơn PO! Đang quay lại mục Kế toán...`,
+            false
+          );
         } else {
           const res = await engine.syncAllFromDms({
             useNativeFetch: true,
@@ -264,12 +291,12 @@
           await gmDel(KEY_PENDING);
           const st = res.stats || {};
           setBanner(
-            `✅ Đã kéo xong: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.appointmentsCount || 0} lịch hẹn · ${st.vehicleTotal || 0} xe mới! Đang quay lại App 3S...`,
+            `✅ Đã kéo xong: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W · ${st.accountingWoCount || 0} WO kế toán · ${st.appointmentsCount || 0} lịch hẹn · ${st.vehicleTotal || 0} xe mới! Đang quay lại App 3S...`,
             false
           );
         }
         const backUrl = new URL(returnUrl || 'https://nguyentaiduc97.github.io/quan-tri-xdv-web/');
-        backUrl.searchParams.set('dms_synced', isApptOnly ? 'appointments' : '1');
+        backUrl.searchParams.set('dms_synced', isApptOnly ? 'appointments' : isAccOnly ? 'accounting' : '1');
         setTimeout(() => {
           window.location.href = backUrl.toString();
         }, 500);

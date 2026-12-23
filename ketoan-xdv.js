@@ -91,6 +91,10 @@
     socaiSubTab: 'journal', // journal | trial | vat | acc41
     congnoSubTab: 'all', // all | ar | ap
     arApSearch: '',
+    dmsSubTab: 'wo', // wo | wcs | po | ar
+    dmsWoCat: 'ALL', // ALL | WARRANTY | REPAIR | BODY_PAINT | INTERNAL
+    dmsWoStatus: 'ALL', // ALL | UNPOSTED | POSTED
+    dmsSearch: '',
   };
 
   function persist() {
@@ -289,15 +293,33 @@
     return true;
   }
 
+  function isEntryReversed(entry) {
+    if (!entry) return false;
+    return KT3S.entries.some(
+      (s) => s.isStorno && ((s.refEntryId && s.refEntryId === entry.id) || (!s.refEntryId && s.refDocNo === entry.docNo))
+    );
+  }
+
+  function ensureUniqueDocNo(baseDocNo) {
+    const used = new Set(KT3S.entries.map((e) => e.docNo));
+    if (!used.has(baseDocNo)) return baseDocNo;
+    let seq = 2;
+    while (used.has(`${baseDocNo}-R${seq}`)) seq++;
+    return `${baseDocNo}-R${seq}`;
+  }
+
   function postEntry(payload) {
-    // Idempotency: nếu có sourceKey đã ghi rồi thì bỏ qua (không bao giờ ghi trùng)
+    // Idempotency: nếu có sourceKey đã ghi rồi (và chưa bị ghi âm Storno) thì bỏ qua (không bao giờ ghi trùng)
     if (payload.sourceKey) {
-      const existed = KT3S.entries.find((e) => e.sourceKey === payload.sourceKey && !e.isStorno);
+      const existed = KT3S.entries.find(
+        (e) => e.sourceKey === payload.sourceKey && !e.isStorno && !isEntryReversed(e)
+      );
       if (existed) return { skipped: true, entry: existed };
     }
+    const rawDocNo = payload.docNo || nextDocNo(payload.docType || 'PKT', payload.date);
     const entry = {
       id: 'kt3s_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-      docNo: payload.docNo || nextDocNo(payload.docType || 'PKT', payload.date),
+      docNo: ensureUniqueDocNo(rawDocNo),
       docType: payload.docType || 'PKT',
       date: payload.date || todayStr(),
       reasonCode: payload.reasonCode || 'MANUAL',
@@ -312,6 +334,7 @@
       sourceKey: payload.sourceKey || '',
       isStorno: Boolean(payload.isStorno),
       refDocNo: payload.refDocNo || '',
+      refEntryId: payload.refEntryId || '',
       createdBy: payload.createdBy || getActorName(),
       createdAt: new Date().toISOString(),
     };
@@ -326,7 +349,7 @@
     const orig = KT3S.entries.find((e) => e.id === entryId);
     if (!orig) throw new Error('Không tìm thấy chứng từ gốc.');
     if (orig.isStorno) throw new Error('Không thể ghi âm một bút toán đã là ghi âm.');
-    if (KT3S.entries.some((e) => e.isStorno && e.refDocNo === orig.docNo)) {
+    if (isEntryReversed(orig)) {
       throw new Error(`Chứng từ ${orig.docNo} đã được ghi âm hủy trước đó rồi.`);
     }
     const stornoDate = isPeriodLocked(orig.date) ? todayStr() : orig.date;
@@ -353,6 +376,7 @@
       sourceType: 'storno',
       isStorno: true,
       refDocNo: orig.docNo,
+      refEntryId: orig.id,
     });
   }
 
@@ -567,6 +591,215 @@
     });
 
     return { created, skipped, blockedLocked };
+  }
+
+  // ============================================================
+  // ĐỌC DỮ LIỆU ĐỒNG BỘ DMS CHO KẾ TOÁN & HẠCH TOÁN 1 CHẠM
+  // ============================================================
+  function getDmsAccountingData() {
+    let parsedTl = null;
+    try {
+      const raw = localStorage.getItem('s42001_xdv3s_troly_v1');
+      parsedTl = raw ? JSON.parse(raw) : null;
+    } catch (_) {
+      parsedTl = null;
+    }
+    const sp = parsedTl?.syncPayload || null;
+    const acc = sp?.accountingDms || null;
+    const syncedAt = acc?.syncedAt || sp?.syncedAt || '';
+    const isDemo = Boolean(parsedTl?.isDemoMode);
+
+    const settledWos = Array.isArray(acc?.settledWos) ? acc.settledWos : [];
+    const wcsSubmissions = Array.isArray(acc?.wcsSubmissions) ? acc.wcsSubmissions : [];
+    let purchaseOrders = Array.isArray(acc?.purchaseOrders) ? acc.purchaseOrders : [];
+    if (!purchaseOrders.length && Array.isArray(sp?.partsItems) && sp.partsItems.length > 0) {
+      purchaseOrders = sp.partsItems.map((p) => ({
+        poNumber: p.orderNumber || '—',
+        orderType: p.orderType || 'VOR',
+        orderTypeLabel: p.orderType || 'VOR',
+        status: p.statusLabel || '',
+        statusLabel: p.statusLabel || 'Đang xử lý',
+        date: p.etaDate ? String(p.etaDate).slice(0, 10) : '',
+        workOrderNumber: p.workOrderNumber || '',
+        plate: p.plate || '',
+        itemCount: 1,
+        partSummary: p.partSummary || '',
+        totalAmount: Number(p.totalAmount) || 0,
+        supplier: 'VinFast Phụ tùng',
+      }));
+    }
+    const receivables = Array.isArray(acc?.receivables)
+      ? acc.receivables
+      : Array.isArray(sp?.vehicleStock?.receivableList)
+        ? sp.vehicleStock.receivableList
+        : [];
+    const revenueSummary = acc?.revenueSummary || sp?.dailyRevenue || null;
+
+    return {
+      hasData: Boolean(sp),
+      isDemo,
+      syncedAt,
+      settledWos,
+      wcsSubmissions,
+      purchaseOrders,
+      receivables,
+      revenueSummary,
+    };
+  }
+
+  function getActiveSourceKeySet() {
+    const set = new Set();
+    KT3S.entries.forEach((e) => {
+      if (e.sourceKey && !e.isStorno && !isEntryReversed(e)) {
+        set.add(e.sourceKey);
+      }
+    });
+    return set;
+  }
+
+  function postDmsWoRecord(wo) {
+    if (!wo || !wo.woNumber) throw new Error('Thiếu mã WO từ DMS.');
+    const netAmt = Math.round(Number(wo.netAmount) || 0);
+    if (netAmt <= 0) throw new Error(`WO ${wo.woNumber} có doanh thu = 0đ, không hạch toán.`);
+    const vatRate = Number(wo.vatRatePct ?? 8);
+    const grossAmt =
+      Math.round(Number(wo.grossAmount) || 0) >= netAmt
+        ? Math.round(Number(wo.grossAmount))
+        : Math.round(netAmt * (1 + vatRate / 100));
+    const vatAmt = Math.max(0, grossAmt - netAmt);
+
+    // Tách dòng Có 511x chính xác nếu WO gồm nhiều hạng mục (Bảo hành + Sửa chữa + Đồng sơn)
+    const revLines = [];
+    const rW = Math.round(Number(wo.revWarranty) || 0);
+    const rR = Math.round(Number(wo.revRepair) || 0);
+    const rB = Math.round(Number(wo.revBodyPaint) || 0);
+    const rI = Math.round(Number(wo.revInternal) || 0);
+    const sumSplit = rW + rR + rB + rI;
+
+    if (sumSplit > 0 && Math.abs(sumSplit - netAmt) <= 5) {
+      const adjust = netAmt - sumSplit;
+      if (rW > 0) revLines.push({ account: '51131', debit: 0, credit: rW });
+      if (rR > 0) revLines.push({ account: '51132', debit: 0, credit: rR });
+      if (rB > 0) revLines.push({ account: '51133', debit: 0, credit: rB });
+      if (rI > 0) revLines.push({ account: '5111', debit: 0, credit: rI });
+      if (adjust !== 0 && revLines.length > 0) revLines[0].credit += adjust;
+    } else {
+      const creditAcc =
+        wo.category === 'WARRANTY'
+          ? '51131'
+          : wo.category === 'BODY_PAINT'
+            ? '51133'
+            : wo.category === 'INTERNAL'
+              ? '5111'
+              : '51132';
+      revLines.push({ account: creditAcc, debit: 0, credit: netAmt });
+    }
+
+    const debitAcc =
+      wo.category === 'WARRANTY'
+        ? '1311'
+        : wo.category === 'BODY_PAINT'
+          ? '1312'
+          : '1319';
+    const partner =
+      wo.category === 'WARRANTY'
+        ? 'VinFast Việt Nam (Bảo hành)'
+        : wo.category === 'BODY_PAINT'
+          ? `Khách hàng / BH Đồng sơn (${wo.plate || wo.woNumber})`
+          : `Khách hàng dịch vụ (${wo.plate || wo.woNumber})`;
+
+    const lines = [{ account: debitAcc, debit: grossAmt, credit: 0 }, ...revLines];
+    if (vatAmt > 0) lines.push({ account: '3331', debit: 0, credit: vatAmt });
+
+    const docDate = /^\d{4}-\d{2}-\d{2}$/.test(String(wo.date || '')) ? String(wo.date).slice(0, 10) : todayStr();
+    return postEntry({
+      docType: 'PKT',
+      docNo: `DMS-WO-${String(wo.woNumber).slice(-10)}`,
+      date: docDate,
+      reasonCode: 'DMS_WO_SETTLED',
+      partner,
+      memo: `Hạch toán WO DMS ${wo.woNumber}${wo.plate ? ' · ' + wo.plate : ''}${wo.cvdv ? ' · CVDV ' + wo.cvdv : ''}`,
+      vatRate: vatAmt > 0 ? vatRate : 0,
+      amount: grossAmt,
+      lines,
+      sourceType: 'dms_wo',
+      sourceKey: `dms_wo:${wo.woNumber}`,
+    });
+  }
+
+  function postAllDmsWosKernel(filterYm) {
+    const dms = getDmsAccountingData();
+    let created = 0;
+    let skipped = 0;
+    let blockedLocked = 0;
+    dms.settledWos.forEach((wo) => {
+      if (filterYm && wo.date && !matchesMonth(wo.date, filterYm)) return;
+      const docDate = /^\d{4}-\d{2}-\d{2}$/.test(String(wo.date || '')) ? String(wo.date).slice(0, 10) : todayStr();
+      if (isPeriodLocked(docDate)) {
+        blockedLocked++;
+        return;
+      }
+      try {
+        const res = postDmsWoRecord(wo);
+        if (res.skipped) skipped++;
+        else created++;
+      } catch (_) {
+        skipped++;
+      }
+    });
+    return { created, skipped, blockedLocked };
+  }
+
+  function postDmsWcsRecord(wcs) {
+    if (!wcs || !wcs.wcsNumber) throw new Error('Thiếu mã bảng kê WCS.');
+    const grossAmt = Math.round(Number(wcs.approvedAmount || wcs.totalAmount) || 0);
+    if (grossAmt <= 0) throw new Error(`Bảng kê ${wcs.wcsNumber} chưa có số tiền hợp lệ.`);
+    const netAmt = Math.round(grossAmt / 1.08);
+    const vatAmt = grossAmt - netAmt;
+    const docDate = /^\d{4}-\d{2}-\d{2}$/.test(String(wcs.date || '')) ? String(wcs.date).slice(0, 10) : todayStr();
+    return postEntry({
+      docType: 'PKT',
+      docNo: `DMS-WCS-${String(wcs.wcsNumber).slice(-9)}`,
+      date: docDate,
+      reasonCode: 'DMS_WCS_AR',
+      partner: 'VinFast Việt Nam (Bảo hành)',
+      memo: `Ghi phải thu Bảng kê Bảo hành ${wcs.wcsNumber} (${wcs.claimCount || 0} YC · ${wcs.statusLabel || ''})`,
+      vatRate: 8,
+      amount: grossAmt,
+      lines: [
+        { account: '1311', debit: grossAmt, credit: 0 },
+        { account: '51131', debit: 0, credit: netAmt },
+        { account: '3331', debit: 0, credit: vatAmt },
+      ],
+      sourceType: 'dms_wcs',
+      sourceKey: `dms_wcs:${wcs.wcsNumber}`,
+    });
+  }
+
+  function postDmsPoRecord(po, overrideAmount) {
+    if (!po || !po.poNumber) throw new Error('Thiếu mã đơn PO phụ tùng.');
+    const grossAmt = Math.round(Number(overrideAmount ?? po.totalAmount) || 0);
+    if (grossAmt <= 0) throw new Error(`Đơn PO ${po.poNumber} chưa có giá trị tiền để hạch toán.`);
+    const netAmt = Math.round(grossAmt / 1.08);
+    const vatAmt = grossAmt - netAmt;
+    const docDate = /^\d{4}-\d{2}-\d{2}$/.test(String(po.date || '')) ? String(po.date).slice(0, 10) : todayStr();
+    return postEntry({
+      docType: 'PKT',
+      docNo: `DMS-PO-${String(po.poNumber).slice(-10)}`,
+      date: docDate,
+      reasonCode: 'DMS_PO_IN',
+      partner: po.supplier || 'VinFast Phụ tùng',
+      memo: `Nhập phụ tùng DMS ${po.poNumber} (${po.orderTypeLabel || po.orderType})${po.plate ? ' · ' + po.plate : ''}${po.partSummary ? ' · ' + po.partSummary : ''}`,
+      vatRate: 8,
+      amount: grossAmt,
+      lines: [
+        { account: '156', debit: netAmt, credit: 0 },
+        { account: '1331', debit: vatAmt, credit: 0 },
+        { account: '3311', debit: 0, credit: grossAmt },
+      ],
+      sourceType: 'dms_po',
+      sourceKey: `dms_po:${po.poNumber}`,
+    });
   }
 
   // ============================================================
@@ -834,6 +1067,53 @@
       actionLabel: `🔒 Khóa kỳ ${prevYm}`,
     });
 
+    // Check 7: Đối soát Doanh thu & WO đã quyết toán từ VinFast DMS với Sổ Cái 511
+    const dmsData = getDmsAccountingData();
+    const activeKeys = getActiveSourceKeySet();
+    const wosInPeriod = dmsData.settledWos.filter((w) => !filterYm || !w.date || matchesMonth(w.date, filterYm));
+    const unpostedWos = wosInPeriod.filter((w) => !activeKeys.has(`dms_wo:${w.woNumber}`));
+    const dmsRevTarget = Number(dmsData.revenueSummary?.mtd?.revTotal || 0);
+    const tbNow = getTrialBalance(filterYm);
+    const ledgerRev511 = ['5111', '51131', '51132', '51133', '51134'].reduce((s, c) => {
+      const a = tbNow.find((x) => x.code === c);
+      return s + (a?.netPeriod || 0);
+    }, 0);
+    if (!dmsData.hasData) {
+      checks.push({
+        code: 'XDV-DMS-06',
+        status: 'warn',
+        title: 'Đối soát Doanh thu & WO quyết toán từ VinFast DMS',
+        detail: 'Chưa có dữ liệu đồng bộ từ DMS — bấm "Đối soát DMS" để kéo WO quyết toán, Bảng kê WCS & Đơn PT.',
+        action: `switchKtTab('dms')`,
+        actionLabel: '🔄 Mở Đối soát DMS',
+      });
+    } else if (unpostedWos.length > 0) {
+      const unpostedSum = unpostedWos.reduce((s, w) => s + (Number(w.netAmount) || 0), 0);
+      checks.push({
+        code: 'XDV-DMS-06',
+        status: 'warn',
+        title: 'WO DMS đã quyết toán chưa hạch toán vào Sổ Cái',
+        detail: `Còn ${unpostedWos.length}/${wosInPeriod.length} WO DMS (${vnd(unpostedSum)} chưa VAT) chưa ghi sổ.${dmsRevTarget ? ` DT DMS lũy kế: ${vnd(dmsRevTarget)} vs Sổ cái 511: ${vnd(ledgerRev511)}.` : ''}`,
+        action: `switchKtTab('dms')`,
+        actionLabel: '🔄 Đối soát & Ghi sổ →',
+      });
+    } else {
+      const diff = dmsRevTarget > 0 ? dmsRevTarget - ledgerRev511 : 0;
+      checks.push({
+        code: 'XDV-DMS-06',
+        status: Math.abs(diff) > 1000000 ? 'warn' : 'ok',
+        title: 'Đối soát Doanh thu DMS ↔ Sổ Cái 511',
+        detail:
+          wosInPeriod.length > 0
+            ? `Đã ghi sổ đủ ${wosInPeriod.length}/${wosInPeriod.length} WO DMS${dmsRevTarget ? ` (Chênh lệch DT lũy kế: ${vnd(diff)})` : ''}.`
+            : dmsRevTarget > 0
+              ? `DT DMS lũy kế ${vnd(dmsRevTarget)} · Sổ cái 511: ${vnd(ledgerRev511)} (chênh ${vnd(diff)}).`
+              : 'Đã kết nối dữ liệu DMS.',
+        action: `switchKtTab('dms')`,
+        actionLabel: 'Xem DMS →',
+      });
+    }
+
     return checks;
   }
 
@@ -936,7 +1216,8 @@
           </div>
           <div class="kt3s-banner-actions">
             ${canWriteKt() ? `<button class="kt3s-btn-white solid" onclick="window.KT3SApp.openVoucherModal()">＋ Lập Phiếu Thu / Chi</button>` : ''}
-            ${canWriteKt() ? `<button class="kt3s-btn-white" onclick="window.KT3SApp.runAutoPost()">⚡ Tự hạch toán từ App 3S</button>` : ''}
+            <button class="kt3s-btn-white" onclick="switchKtTab('dms')">🔄 Đối soát DMS</button>
+            ${canWriteKt() ? `<button class="kt3s-btn-white" onclick="window.KT3SApp.runAutoPost()">⚡ Tự hạch toán App 3S</button>` : ''}
             ${canWriteKt() ? `<button class="kt3s-btn-white" onclick="window.KT3SApp.toggleLockPeriod('${curYm}')">${locked ? `🔓 Mở khóa ${curYm}` : `🔒 Khóa sổ ${curYm}`}</button>` : ''}
             <button class="kt3s-btn-white" onclick="window.KT3SApp.exportFullExcel()">📥 Xuất Excel Kế toán</button>
           </div>
@@ -1031,6 +1312,392 @@
             </div>
           </div>
         </div>
+      </div>
+    `;
+  }
+
+  // ============================================================
+  // RENDER TAB DMS: ĐỐI SOÁT & HẠCH TOÁN TRỰC TIẾP TỪ VINFAST DMS
+  // ============================================================
+  function jsStr(s) {
+    return String(s == null ? '' : s)
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/"/g, '&quot;')
+      .replace(/\r?\n/g, ' ');
+  }
+
+  function fmtDateTime(iso) {
+    if (!iso) return 'Chưa đồng bộ';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return String(iso);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())} · ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+
+  function renderDmsKeToan() {
+    const root = document.getElementById('kt-view-dms');
+    const ym = activeFilterMonth();
+    const dms = getDmsAccountingData();
+    const activeKeys = getActiveSourceKeySet();
+
+    // Cập nhật badge đếm số WO DMS chưa ghi sổ trên nút tab
+    const wosPeriod = dms.settledWos.filter((w) => !ym || !w.date || matchesMonth(w.date, ym));
+    const unpostedWoList = wosPeriod.filter((w) => !activeKeys.has(`dms_wo:${w.woNumber}`));
+    const tabBadge = document.getElementById('tab-cnt-kt-dms');
+    if (tabBadge) {
+      tabBadge.textContent = unpostedWoList.length > 0 ? ` (${unpostedWoList.length})` : '';
+    }
+    if (!root) return;
+
+    const pnl = computePnL(ym);
+    const dmsRevMtd = Number(dms.revenueSummary?.mtd?.revTotal || 0);
+    const sumWoNet = wosPeriod.reduce((s, w) => s + (Number(w.netAmount) || 0), 0);
+    const effectiveDmsRev = dmsRevMtd > 0 ? dmsRevMtd : sumWoNet;
+    const revGap = effectiveDmsRev - pnl.totalRevLedger;
+
+    const wcsTotal = dms.wcsSubmissions.reduce((s, x) => s + (Number(x.approvedAmount || x.totalAmount) || 0), 0);
+    const poTotal = dms.purchaseOrders.reduce((s, x) => s + (Number(x.totalAmount) || 0), 0);
+
+    const sub = KT3S.dmsSubTab || 'wo';
+    const q = String(KT3S.dmsSearch || '').toLowerCase().trim();
+
+    const catBadge = (cat) => {
+      if (cat === 'WARRANTY') return '<span class="badge badge-blue">🛡️ Bảo hành</span>';
+      if (cat === 'BODY_PAINT') return '<span class="badge badge-purple">🎨 Đồng sơn</span>';
+      if (cat === 'INTERNAL') return '<span class="badge badge-gray">🏭 Nội bộ</span>';
+      return '<span class="badge badge-green">🔧 Sửa chữa</span>';
+    };
+
+    let bodyHtml = '';
+    if (sub === 'wo') {
+      const list = wosPeriod.filter((w) => {
+        const posted = activeKeys.has(`dms_wo:${w.woNumber}`);
+        if (KT3S.dmsWoCat !== 'ALL' && w.category !== KT3S.dmsWoCat) return false;
+        if (KT3S.dmsWoStatus === 'UNPOSTED' && posted) return false;
+        if (KT3S.dmsWoStatus === 'POSTED' && !posted) return false;
+        if (q) {
+          const hay = `${w.woNumber} ${w.plate} ${w.vin} ${w.cvdv}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      bodyHtml = `
+        <div class="card">
+          <div class="card-hdr" style="flex-wrap:wrap;gap:8px">
+            <span class="card-title">🔧 Lệnh Sửa Chữa (WO) Đã Quyết Toán Từ DMS (${list.length}/${wosPeriod.length})</span>
+            <select class="fi btn-sm" style="width:auto" onchange="window.KT3SApp.setDmsWoCat(this.value)">
+              <option value="ALL" ${KT3S.dmsWoCat === 'ALL' ? 'selected' : ''}>Tất cả loại WO</option>
+              <option value="WARRANTY" ${KT3S.dmsWoCat === 'WARRANTY' ? 'selected' : ''}>🛡️ Bảo hành</option>
+              <option value="REPAIR" ${KT3S.dmsWoCat === 'REPAIR' ? 'selected' : ''}>🔧 Sửa chữa / BD</option>
+              <option value="BODY_PAINT" ${KT3S.dmsWoCat === 'BODY_PAINT' ? 'selected' : ''}>🎨 Đồng sơn / BH</option>
+              <option value="INTERNAL" ${KT3S.dmsWoCat === 'INTERNAL' ? 'selected' : ''}>🏭 Nội bộ</option>
+            </select>
+            <select class="fi btn-sm" style="width:auto" onchange="window.KT3SApp.setDmsWoStatus(this.value)">
+              <option value="ALL" ${KT3S.dmsWoStatus === 'ALL' ? 'selected' : ''}>Tất cả trạng thái ghi sổ</option>
+              <option value="UNPOSTED" ${KT3S.dmsWoStatus === 'UNPOSTED' ? 'selected' : ''}>⏳ Chưa ghi sổ (${unpostedWoList.length})</option>
+              <option value="POSTED" ${KT3S.dmsWoStatus === 'POSTED' ? 'selected' : ''}>✅ Đã ghi sổ (${wosPeriod.length - unpostedWoList.length})</option>
+            </select>
+            <input class="fi btn-sm" style="width:190px" placeholder="🔍 Tìm WO, biển số, VIN, CVDV..." value="${esc(KT3S.dmsSearch)}" oninput="window.KT3SApp.setDmsSearch(this.value)">
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ngày QT</th><th>Số WO DMS</th><th>Biển số / VIN</th><th>CVDV</th><th>Phân loại</th>
+                  <th class="kt3s-num">PT / Công (chưa VAT)</th><th class="kt3s-num">Tổng TT (gồm VAT)</th>
+                  <th>Sổ Cái</th><th>Thao tác 1 chạm</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  list.length
+                    ? list
+                        .map((w) => {
+                          const posted = activeKeys.has(`dms_wo:${w.woNumber}`);
+                          const payReason =
+                            w.category === 'WARRANTY'
+                              ? 'THU_VF_BH'
+                              : w.category === 'BODY_PAINT'
+                                ? 'THU_DS_KH'
+                                : 'THU_DV_KH';
+                          const payPartner =
+                            w.category === 'WARRANTY'
+                              ? 'VinFast Việt Nam (Bảo hành)'
+                              : `KH ${w.plate || w.woNumber}`;
+                          return `
+                            <tr>
+                              <td class="mono fs11">${fmtDate(w.date)}</td>
+                              <td class="mono fw7">${esc(w.woNumber)}</td>
+                              <td><div class="mono fw7">${esc(w.plate || '—')}</div>${w.vin ? `<div class="mono fs10 fc-muted">${esc(w.vin)}</div>` : ''}</td>
+                              <td class="fs11">${esc(w.cvdv || '—')}</td>
+                              <td>${catBadge(w.category)}</td>
+                              <td class="kt3s-num">
+                                <div class="fw7">${vnd(w.netAmount)}</div>
+                                <div class="fs10 fc-muted">PT ${vnd(w.partsAmount)} · Công ${vnd(w.laborAmount)}</div>
+                              </td>
+                              <td class="kt3s-num fw7" style="color:var(--vf)">${vnd(w.grossAmount)}</td>
+                              <td>${posted ? '<span class="badge badge-green">✅ Đã ghi sổ</span>' : '<span class="badge badge-yellow">⏳ Chưa ghi sổ</span>'}</td>
+                              <td>
+                                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                                  ${
+                                    canWriteKt() && !posted
+                                      ? `<button class="btn btn-primary btn-xs" onclick="window.KT3SApp.postDmsWo('${jsStr(w.woNumber)}')" title="Tự định khoản Nợ 131x / Có 511x + 3331 (không trùng)">📥 Ghi sổ DT</button>`
+                                      : ''
+                                  }
+                                  ${
+                                    canWriteKt()
+                                      ? `<button class="btn btn-ghost btn-xs" onclick="window.KT3SApp.openDmsCollectModal('${jsStr(payPartner)}',${Math.round(w.grossAmount || w.netAmount)},'${payReason}','Thu tiền WO ${jsStr(w.woNumber)} (${jsStr(w.plate)})')" title="Lập nhanh Phiếu Thu / Báo Có ngân hàng">💵 Thu tiền</button>`
+                                      : '<span class="fs10 fc-muted">—</span>'
+                                  }
+                                </div>
+                              </td>
+                            </tr>`;
+                        })
+                        .join('')
+                    : `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">
+                        ${dms.hasData ? 'Không có WO quyết toán nào khớp bộ lọc. Nếu bản đồng bộ trước là bản cũ, hãy bấm <b>⚡ Đồng bộ DMS Kế toán</b> để kéo chi tiết từng WO.' : 'Chưa có dữ liệu DMS. Bấm <b>⚡ Đồng bộ DMS Kế toán</b> ở trên (hoặc kéo từ Secret Gist) để đổ WO quyết toán từ VinFast DMS về đây.'}
+                      </td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    } else if (sub === 'wcs') {
+      const list = dms.wcsSubmissions.filter((x) => {
+        if (!q) return true;
+        return `${x.wcsNumber} ${x.period} ${x.statusLabel}`.toLowerCase().includes(q);
+      });
+      bodyHtml = `
+        <div class="card">
+          <div class="card-hdr" style="flex-wrap:wrap;gap:8px">
+            <span class="card-title">📑 Bảng Kê Bảo Hành VinFast (WCS — ${list.length} bảng kê)</span>
+            <input class="fi btn-sm" style="width:190px" placeholder="🔍 Tìm mã WCS, kỳ, trạng thái..." value="${esc(KT3S.dmsSearch)}" oninput="window.KT3SApp.setDmsSearch(this.value)">
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ngày lập</th><th>Mã Bảng kê WCS</th><th>Kỳ</th><th class="kt3s-num">Số YC</th>
+                  <th class="kt3s-num">Tổng đề xuất</th><th class="kt3s-num">Tiền duyệt / TT</th>
+                  <th>Trạng thái DMS</th><th>Sổ Cái</th><th>Thao tác 1 chạm</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  list.length
+                    ? list
+                        .map((x) => {
+                          const posted = activeKeys.has(`dms_wcs:${x.wcsNumber}`);
+                          const amt = Math.round(Number(x.approvedAmount || x.totalAmount) || 0);
+                          return `
+                            <tr>
+                              <td class="mono fs11">${fmtDate(x.date)}</td>
+                              <td class="mono fw7">${esc(x.wcsNumber)}</td>
+                              <td class="mono fs11">${esc(x.period || '—')}</td>
+                              <td class="kt3s-num fw7">${x.claimCount || '—'}</td>
+                              <td class="kt3s-num">${x.totalAmount ? vnd(x.totalAmount) : '—'}</td>
+                              <td class="kt3s-num fw7" style="color:var(--ok)">${x.approvedAmount ? vnd(x.approvedAmount) : '—'}</td>
+                              <td><span class="badge ${/thanh toán|phê duyệt/i.test(x.statusLabel) ? 'badge-green' : /trả về|từ chối/i.test(x.statusLabel) ? 'badge-red' : 'badge-blue'}">${esc(x.statusLabel)}</span></td>
+                              <td>${posted ? '<span class="badge badge-green">✅ Đã ghi 1311</span>' : '<span class="badge badge-yellow">⏳ Chưa ghi</span>'}</td>
+                              <td>
+                                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                                  ${
+                                    canWriteKt() && !posted && amt > 0
+                                      ? `<button class="btn btn-primary btn-xs" onclick="window.KT3SApp.postDmsWcs('${jsStr(x.wcsNumber)}')">📥 Ghi 1311</button>`
+                                      : ''
+                                  }
+                                  ${
+                                    canWriteKt()
+                                      ? `<button class="btn btn-ghost btn-xs" onclick="window.KT3SApp.openDmsCollectModal('VinFast Việt Nam (Bảo hành)',${amt},'THU_VF_BH','VinFast thanh toán Bảng kê ${jsStr(x.wcsNumber)}')">💵 Tiền VF về</button>`
+                                      : '<span class="fs10 fc-muted">—</span>'
+                                  }
+                                </div>
+                              </td>
+                            </tr>`;
+                        })
+                        .join('')
+                    : `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">📑 Chưa có danh sách bảng kê WCS từ DMS. Bấm <b>⚡ Đồng bộ DMS Kế toán</b> để kéo dữ liệu.</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    } else if (sub === 'po') {
+      const list = dms.purchaseOrders.filter((x) => {
+        if (!q) return true;
+        return `${x.poNumber} ${x.plate} ${x.workOrderNumber} ${x.partSummary} ${x.orderTypeLabel}`.toLowerCase().includes(q);
+      });
+      bodyHtml = `
+        <div class="card">
+          <div class="card-hdr" style="flex-wrap:wrap;gap:8px">
+            <span class="card-title">📦 Đơn Mua Phụ Tùng DMS (Purchase Orders — ${list.length} đơn)</span>
+            <input class="fi btn-sm" style="width:200px" placeholder="🔍 Tìm mã PO, biển số, phụ tùng..." value="${esc(KT3S.dmsSearch)}" oninput="window.KT3SApp.setDmsSearch(this.value)">
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ngày</th><th>Số PO DMS</th><th>Loại đơn</th><th>Xe / WO liên kết</th><th>Phụ tùng</th>
+                  <th class="kt3s-num">Giá trị PO</th><th>Trạng thái</th><th>Sổ Cái</th><th>Thao tác 1 chạm</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  list.length
+                    ? list
+                        .map((x) => {
+                          const posted = activeKeys.has(`dms_po:${x.poNumber}`);
+                          const amt = Math.round(Number(x.totalAmount) || 0);
+                          return `
+                            <tr>
+                              <td class="mono fs11">${fmtDate(x.date)}</td>
+                              <td class="mono fw7">${esc(x.poNumber)}</td>
+                              <td><span class="badge ${/URGENT|VOR/i.test(x.orderType) ? 'badge-red' : 'badge-blue'}">${esc(x.orderTypeLabel || x.orderType)}</span></td>
+                              <td class="mono fs11">${esc(x.plate || x.workOrderNumber || '—')}</td>
+                              <td class="fs11">${esc(x.partSummary || (x.itemCount ? `${x.itemCount} dòng PT` : '—'))}</td>
+                              <td class="kt3s-num fw7">${amt > 0 ? vnd(amt) : '<span class="fc-muted">Chưa có giá</span>'}</td>
+                              <td><span class="badge badge-gray">${esc(x.statusLabel || '—')}</span></td>
+                              <td>${posted ? '<span class="badge badge-green">✅ Đã nhập 156</span>' : '<span class="badge badge-yellow">⏳ Chưa ghi</span>'}</td>
+                              <td>
+                                <div style="display:flex;gap:4px;flex-wrap:wrap">
+                                  ${
+                                    canWriteKt() && !posted
+                                      ? `<button class="btn btn-primary btn-xs" onclick="window.KT3SApp.postDmsPo('${jsStr(x.poNumber)}')">📥 Nhập 156/3311</button>`
+                                      : ''
+                                  }
+                                  ${
+                                    canWriteKt()
+                                      ? `<button class="btn btn-ghost btn-xs" onclick="window.KT3SApp.openDmsCollectModal('${jsStr(x.supplier || 'VinFast Phụ tùng')}',${amt},'CHI_NCC_VT','Thanh toán đơn phụ tùng ${jsStr(x.poNumber)}')">💸 Chi 3311</button>`
+                                      : '<span class="fs10 fc-muted">—</span>'
+                                  }
+                                </div>
+                              </td>
+                            </tr>`;
+                        })
+                        .join('')
+                    : `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--muted)">📦 Chưa có đơn mua phụ tùng (PO) từ DMS. Bấm <b>⚡ Đồng bộ DMS Kế toán</b> để kéo dữ liệu.</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    } else {
+      const list = dms.receivables.filter((x) => {
+        if (!q) return true;
+        return `${x.orderNumber} ${x.vin} ${x.model} ${x.statusLabel}`.toLowerCase().includes(q);
+      });
+      bodyHtml = `
+        <div class="card">
+          <div class="card-hdr" style="flex-wrap:wrap;gap:8px">
+            <span class="card-title">🚗 Đối Chiếu Công Nợ Bán Hàng DMS (${list.length} dòng)</span>
+            <input class="fi btn-sm" style="width:190px" placeholder="🔍 Tìm mã chứng từ, VIN, dòng xe..." value="${esc(KT3S.dmsSearch)}" oninput="window.KT3SApp.setDmsSearch(this.value)">
+          </div>
+          <div class="tbl-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mã chứng từ / Đơn</th><th>VIN</th><th>Dòng xe</th><th>Trạng thái DMS</th>
+                  <th class="kt3s-num">Tổng giá trị</th><th class="kt3s-num">Còn phải thu</th><th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  list.length
+                    ? list
+                        .map(
+                          (r) => `
+                          <tr>
+                            <td class="mono fw7">${esc(r.orderNumber || '—')}</td>
+                            <td class="mono fs11">${esc(r.vin || '—')}</td>
+                            <td>${esc(r.model || '—')}</td>
+                            <td><span class="badge badge-blue">${esc(r.statusLabel || '—')}</span></td>
+                            <td class="kt3s-num">${r.amount ? vnd(r.amount) : '—'}</td>
+                            <td class="kt3s-num fw7" style="color:var(--danger)">${r.outstandingAmount ? vnd(r.outstandingAmount) : '—'}</td>
+                            <td>
+                              ${
+                                canWriteKt()
+                                  ? `<button class="btn btn-primary btn-xs" onclick="window.KT3SApp.openDmsCollectModal('KH xe ${jsStr(r.model)} (${jsStr(r.orderNumber)})',${Math.round(r.outstandingAmount || r.amount || 0)},'THU_PK_KHAC','Thu công nợ đơn xe ${jsStr(r.orderNumber)} · VIN ${jsStr(r.vin)}')">💵 Thu tiền</button>`
+                                  : '<span class="fs10 fc-muted">—</span>'
+                              }
+                            </td>
+                          </tr>`
+                        )
+                        .join('')
+                    : `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--muted)">🚗 Chưa có dòng công nợ đối chiếu bán hàng từ DMS.</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    root.innerHTML = `
+      <div class="kt3s-wrap">
+        <div class="kt3s-banner">
+          <div>
+            <div class="kt3s-banner-title">
+              <span>🔄 Đồng Bộ &amp; Đối Soát Dữ Liệu VinFast DMS Cho Kế Toán</span>
+              <span class="kt3s-pill-badge">${dms.isDemo ? '🧪 Dữ liệu mẫu' : dms.hasData ? `🕒 Đồng bộ: ${fmtDateTime(dms.syncedAt)}` : '⚠️ Chưa đồng bộ DMS'}</span>
+            </div>
+            <div class="kt3s-banner-sub">
+              Kéo trực tiếp WO đã quyết toán, Bảng kê Bảo hành WCS, Đơn đặt Phụ tùng (PO) &amp; Công nợ từ DMS — kế toán bấm 1 chạm tự sinh định khoản TT 99/2025 (chống ghi trùng 100%).
+            </div>
+          </div>
+          <div class="kt3s-banner-actions">
+            <button class="kt3s-btn-white solid" onclick="window.KT3SApp.syncDmsForAccounting()">⚡ Đồng bộ DMS Kế toán</button>
+            ${
+              canWriteKt() && unpostedWoList.length > 0
+                ? `<button class="kt3s-btn-white" onclick="window.KT3SApp.postAllDmsWos()">📥 Ghi sổ ${unpostedWoList.length} WO chưa hạch toán</button>`
+                : ''
+            }
+            <button class="kt3s-btn-white" onclick="window.KT3SApp.exportDmsKeToanExcel()">📥 Xuất Excel Đối soát</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:0">
+          <div class="kpi blue" style="cursor:pointer" onclick="window.KT3SApp.setDmsSubTab('wo')">
+            <div class="kpi-label">🔧 WO Quyết Toán DMS (${ym || 'Tất cả'})</div>
+            <div class="kpi-val" style="font-size:17px">${wosPeriod.length} WO</div>
+            <div class="kpi-sub">${unpostedWoList.length > 0 ? `⏳ ${unpostedWoList.length} WO chưa ghi sổ` : '✅ Đã ghi sổ đủ'} · DT ${vnd(sumWoNet)}</div>
+          </div>
+          <div class="kpi green" style="cursor:pointer" onclick="window.KT3SApp.setDmsSubTab('wcs')">
+            <div class="kpi-label">📑 Bảng kê Bảo hành WCS</div>
+            <div class="kpi-val" style="font-size:17px">${dms.wcsSubmissions.length} BK</div>
+            <div class="kpi-sub">Tổng giá trị: ${vnd(wcsTotal)}</div>
+          </div>
+          <div class="kpi yellow" style="cursor:pointer" onclick="window.KT3SApp.setDmsSubTab('po')">
+            <div class="kpi-label">📦 Đơn mua Phụ tùng (PO)</div>
+            <div class="kpi-val" style="font-size:17px">${dms.purchaseOrders.length} đơn</div>
+            <div class="kpi-sub">Tổng giá trị: ${vnd(poTotal)}</div>
+          </div>
+          <div class="kpi ${Math.abs(revGap) > 1000000 ? 'red' : 'purple'}">
+            <div class="kpi-label">⚖️ Chênh lệch DT DMS − Sổ Cái 511</div>
+            <div class="kpi-val" style="font-size:17px">${vnd(revGap)}</div>
+            <div class="kpi-sub">DMS ${vnd(effectiveDmsRev)} · Sổ ${vnd(pnl.totalRevLedger)}</div>
+          </div>
+        </div>
+
+        <div class="card-hdr" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;flex-wrap:wrap;gap:8px">
+          <div class="kt3s-subtabs">
+            ${[
+              ['wo', `🔧 WO Quyết Toán (${wosPeriod.length})`],
+              ['wcs', `📑 Bảng kê WCS (${dms.wcsSubmissions.length})`],
+              ['po', `📦 Đơn Phụ tùng PO (${dms.purchaseOrders.length})`],
+              ['ar', `🚗 Công nợ Bán hàng (${dms.receivables.length})`],
+            ]
+              .map(
+                ([k, lbl]) =>
+                  `<button class="kt3s-subtab ${sub === k ? 'active' : ''}" onclick="window.KT3SApp.setDmsSubTab('${k}')">${lbl}</button>`
+              )
+              .join('')}
+          </div>
+          <div style="flex:1"></div>
+          <span class="fs11 fc-muted">💡 Mẹo: Máy không cài Cầu nối vẫn kéo được từ Secret Gist (⚙️ Đồng bộ DMS)</span>
+        </div>
+
+        ${bodyHtml}
       </div>
     `;
   }
@@ -1590,6 +2257,7 @@
 
   function renderAllKt3s() {
     renderTongHop();
+    renderDmsKeToan();
     renderQuyChi();
     renderCongNo();
     renderSoCai();
@@ -1601,6 +2269,7 @@
   window.KT3SApp = {
     renderAll: renderAllKt3s,
     renderTongHop,
+    renderDmsKeToan,
     renderQuyChi,
     renderCongNo,
     renderSoCai,
@@ -1624,6 +2293,109 @@
     setSoCaiTab(t) {
       KT3S.socaiSubTab = t;
       renderSoCai();
+    },
+    setDmsSubTab(t) {
+      KT3S.dmsSubTab = t || 'wo';
+      renderDmsKeToan();
+    },
+    setDmsWoCat(c) {
+      KT3S.dmsWoCat = c || 'ALL';
+      renderDmsKeToan();
+    },
+    setDmsWoStatus(s) {
+      KT3S.dmsWoStatus = s || 'ALL';
+      renderDmsKeToan();
+    },
+    setDmsSearch(q) {
+      KT3S.dmsSearch = q || '';
+      renderDmsKeToan();
+    },
+
+    syncDmsForAccounting() {
+      if (window.TLApp && typeof window.TLApp.syncAccountingFromDms === 'function') {
+        return window.TLApp.syncAccountingFromDms();
+      }
+      if (window.TLApp && typeof window.TLApp.quickSyncDms === 'function') {
+        return window.TLApp.quickSyncDms();
+      }
+      notify('⚠️ Chưa nạp module đồng bộ DMS (tro-ly-dms.js). Thử tải lại trang.', 'warn');
+    },
+
+    postDmsWo(woNumber) {
+      if (!canWriteKt()) return notify('👁️ Bạn không có quyền ghi sổ kế toán', 'warn');
+      const dms = getDmsAccountingData();
+      const wo = dms.settledWos.find((w) => w.woNumber === woNumber);
+      if (!wo) return notify(`⚠️ Không tìm thấy WO ${woNumber} trong bản đồng bộ DMS`, 'warn');
+      try {
+        const res = postDmsWoRecord(wo);
+        renderAllKt3s();
+        if (res.skipped) notify(`ℹ️ WO ${woNumber} đã được ghi sổ trước đó (${res.entry.docNo})`, 'warn');
+        else notify(`✅ Đã hạch toán WO ${woNumber} → ${res.entry.docNo} (${vnd(res.entry.amount)})!`);
+      } catch (err) {
+        notify('❌ ' + err.message, 'err');
+      }
+    },
+
+    postAllDmsWos() {
+      if (!canWriteKt()) return notify('👁️ Bạn không có quyền ghi sổ kế toán', 'warn');
+      const ym = activeFilterMonth();
+      const res = postAllDmsWosKernel(ym);
+      renderAllKt3s();
+      notify(
+        `⚡ Đã hạch toán WO DMS: +${res.created} bút toán mới · ${res.skipped} đã có sẵn${res.blockedLocked ? ` · 🔒 ${res.blockedLocked} thuộc kỳ đã khóa` : ''}!`
+      );
+    },
+
+    postDmsWcs(wcsNumber) {
+      if (!canWriteKt()) return notify('👁️ Bạn không có quyền ghi sổ kế toán', 'warn');
+      const dms = getDmsAccountingData();
+      const wcs = dms.wcsSubmissions.find((x) => x.wcsNumber === wcsNumber);
+      if (!wcs) return notify(`⚠️ Không tìm thấy bảng kê ${wcsNumber}`, 'warn');
+      try {
+        const res = postDmsWcsRecord(wcs);
+        renderAllKt3s();
+        if (res.skipped) notify(`ℹ️ Bảng kê ${wcsNumber} đã ghi sổ trước đó (${res.entry.docNo})`, 'warn');
+        else notify(`✅ Đã ghi phải thu 1311 cho Bảng kê ${wcsNumber} → ${res.entry.docNo}!`);
+      } catch (err) {
+        notify('❌ ' + err.message, 'err');
+      }
+    },
+
+    postDmsPo(poNumber) {
+      if (!canWriteKt()) return notify('👁️ Bạn không có quyền ghi sổ kế toán', 'warn');
+      const dms = getDmsAccountingData();
+      const po = dms.purchaseOrders.find((x) => x.poNumber === poNumber);
+      if (!po) return notify(`⚠️ Không tìm thấy đơn PO ${poNumber}`, 'warn');
+      let amount = Number(po.totalAmount) || 0;
+      if (amount <= 0) {
+        const inp = prompt(
+          `Đơn PO ${poNumber} chưa kèm giá trị tiền trên danh sách DMS.\nNhập tổng giá trị hóa đơn (gồm VAT, VNĐ) để hạch toán Nợ 156 + 1331 / Có 3311:`,
+          ''
+        );
+        if (inp === null) return;
+        amount = Math.round(Number(String(inp).replace(/[^\d]/g, '')) || 0);
+        if (amount <= 0) return notify('⚠️ Số tiền nhập vào phải > 0', 'warn');
+      }
+      try {
+        const res = postDmsPoRecord(po, amount);
+        renderAllKt3s();
+        if (res.skipped) notify(`ℹ️ Đơn PO ${poNumber} đã ghi sổ trước đó (${res.entry.docNo})`, 'warn');
+        else notify(`✅ Đã hạch toán nhập kho 156/3311 cho PO ${poNumber} → ${res.entry.docNo} (${vnd(amount)})!`);
+      } catch (err) {
+        notify('❌ ' + err.message, 'err');
+      }
+    },
+
+    openDmsCollectModal(partner, amount, reasonCode, memo) {
+      const r = getReason(reasonCode);
+      this.openVoucherModal({
+        reasonCode,
+        docType: r?.docDefault || 'BC',
+        partner,
+        amount: Math.round(Number(amount) || 0),
+        vatRate: r?.defaultVat ?? 0,
+        memo: memo || `${r?.label || 'Giao dịch DMS'} · ${partner}`,
+      });
     },
 
     openVoucherModal(prefill = {}) {
@@ -1887,6 +2659,69 @@
       notify('✅ Đã xuất Excel Công nợ 131 / 331!');
     },
 
+    exportDmsKeToanExcel() {
+      if (typeof window.XLSX === 'undefined') return notify('⚠️ Thư viện Excel chưa sẵn sàng, thử lại sau 2 giây', 'warn');
+      const dms = getDmsAccountingData();
+      const activeKeys = getActiveSourceKeySet();
+      const wb = window.XLSX.utils.book_new();
+      window.XLSX.utils.book_append_sheet(
+        wb,
+        window.XLSX.utils.json_to_sheet(
+          dms.settledWos.map((w, i) => ({
+            STT: i + 1,
+            'Ngày QT': fmtDate(w.date),
+            'Số WO': w.woNumber,
+            'Biển số': w.plate,
+            VIN: w.vin,
+            CVDV: w.cvdv,
+            'Phân loại': w.category,
+            'Tiền PT': w.partsAmount,
+            'Tiền Công': w.laborAmount,
+            'DT chưa VAT': w.netAmount,
+            'Tổng gồm VAT': w.grossAmount,
+            'Sổ Cái': activeKeys.has(`dms_wo:${w.woNumber}`) ? 'Đã ghi sổ' : 'Chưa ghi sổ',
+          }))
+        ),
+        'WO_QuyetToan_DMS'
+      );
+      window.XLSX.utils.book_append_sheet(
+        wb,
+        window.XLSX.utils.json_to_sheet(
+          dms.wcsSubmissions.map((x, i) => ({
+            STT: i + 1,
+            'Ngày lập': fmtDate(x.date),
+            'Mã WCS': x.wcsNumber,
+            Kỳ: x.period,
+            'Số YC': x.claimCount,
+            'Tổng đề xuất': x.totalAmount,
+            'Tiền duyệt': x.approvedAmount,
+            'Trạng thái DMS': x.statusLabel,
+            'Sổ Cái': activeKeys.has(`dms_wcs:${x.wcsNumber}`) ? 'Đã ghi 1311' : 'Chưa ghi',
+          }))
+        ),
+        'BangKe_WCS'
+      );
+      window.XLSX.utils.book_append_sheet(
+        wb,
+        window.XLSX.utils.json_to_sheet(
+          dms.purchaseOrders.map((x, i) => ({
+            STT: i + 1,
+            Ngày: fmtDate(x.date),
+            'Số PO': x.poNumber,
+            Loại: x.orderTypeLabel || x.orderType,
+            'Biển số / WO': x.plate || x.workOrderNumber,
+            'Phụ tùng': x.partSummary,
+            'Giá trị PO': x.totalAmount,
+            'Trạng thái': x.statusLabel,
+            'Sổ Cái': activeKeys.has(`dms_po:${x.poNumber}`) ? 'Đã nhập 156' : 'Chưa ghi',
+          }))
+        ),
+        'DonMua_PO_DMS'
+      );
+      window.XLSX.writeFile(wb, `S42001_DoiSoat_DMS_KeToan_${todayStr()}.xlsx`);
+      notify('✅ Đã xuất Excel Đối soát DMS Kế toán (3 sheets)!');
+    },
+
     exportFullExcel() {
       if (typeof window.XLSX === 'undefined') return notify('⚠️ Thư viện Excel chưa sẵn sàng, thử lại sau 2 giây', 'warn');
       const ym = activeFilterMonth();
@@ -1957,17 +2792,40 @@
       ];
       window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(cnRows), 'CongNo_131_331');
 
+      // Sheet 5: Đối soát WO DMS
+      const dms = getDmsAccountingData();
+      const activeKeys = getActiveSourceKeySet();
+      const dmsRows = dms.settledWos
+        .filter((w) => !ym || !w.date || matchesMonth(w.date, ym))
+        .map((w, i) => ({
+          STT: i + 1,
+          'Ngày QT': fmtDate(w.date),
+          'Số WO': w.woNumber,
+          'Biển số': w.plate,
+          CVDV: w.cvdv,
+          Loại: w.category,
+          'DT chưa VAT': w.netAmount,
+          'Tổng gồm VAT': w.grossAmount,
+          'Sổ Cái': activeKeys.has(`dms_wo:${w.woNumber}`) ? 'Đã ghi sổ' : 'Chưa ghi sổ',
+        }));
+      window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet(dmsRows), 'DoiSoat_DMS');
+
       window.XLSX.writeFile(wb, `S42001_KeToan_XDV_${ym || todayStr()}.xlsx`);
-      notify('✅ Đã xuất Excel Sổ Kế Toán XDV (4 sheets)!');
+      notify('✅ Đã xuất Excel Sổ Kế Toán XDV (5 sheets)!');
     },
 
-    // API nội bộ để test tự động kiểm tra 4 bất biến
+    // API nội bộ để test tự động kiểm tra 4 bất biến & đồng bộ DMS
     _kernel: {
       CHART_OF_ACCOUNTS,
       buildJournalLines,
       postEntry,
       stornoEntry,
       autoPostFromAppDb,
+      getDmsAccountingData,
+      postDmsWoRecord,
+      postAllDmsWosKernel,
+      postDmsWcsRecord,
+      postDmsPoRecord,
       getTrialBalance,
       computeLiveArAp,
       computeSelfChecks,

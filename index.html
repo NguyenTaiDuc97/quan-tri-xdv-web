@@ -1946,6 +1946,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
           <button id="btn-tab-kt-bh" class="btn btn-primary outline" onclick="switchKtTab('bh')">Thanh toán Bảo Hiểm</button>
           <button id="btn-tab-kt-rsa" class="btn btn-primary outline" onclick="switchKtTab('rsa')">Thanh toán Cứu Hộ (RSA)</button>
           <button id="btn-tab-kt-tonghop" class="btn btn-primary outline" onclick="switchKtTab('tonghop')">📊 Tổng hợp &amp; P&amp;L</button>
+          <button id="btn-tab-kt-dms" class="btn btn-primary outline" onclick="switchKtTab('dms')">🔄 Đối Soát DMS<span id="tab-cnt-kt-dms"></span></button>
           <button id="btn-tab-kt-quychi" class="btn btn-primary outline" onclick="switchKtTab('quychi')">💵 Quỹ &amp; Thu Chi</button>
           <button id="btn-tab-kt-congno" class="btn btn-primary outline" onclick="switchKtTab('congno')">🤝 Công Nợ 131/331</button>
           <button id="btn-tab-kt-socai" class="btn btn-primary outline" onclick="switchKtTab('socai')">📒 Sổ Cái &amp; VAT (TT99)</button>
@@ -2051,6 +2052,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 
         <!-- ADDED: Kế toán XDV VinFast 3S (chọn lọc từ open-ketoan, chuẩn TT 99/2025-TT-BTC) -->
         <div id="kt-view-tonghop" style="display:none;"></div>
+        <div id="kt-view-dms" style="display:none;"></div>
         <div id="kt-view-quychi" style="display:none;"></div>
         <div id="kt-view-congno" style="display:none;"></div>
         <div id="kt-view-socai" style="display:none;"></div>
@@ -10436,7 +10438,7 @@ function deleteCSKH(id){if(!confirm('Xóa hồ sơ CSKH này?'))return;DB.cskh=D
 // ============================================================
 function switchKtTab(tab){
   currentKtTab=tab;
-  ['ycbh','bh','rsa','tonghop','quychi','congno','socai'].forEach(t=>{
+  ['ycbh','bh','rsa','tonghop','dms','quychi','congno','socai'].forEach(t=>{
     const v=document.getElementById('kt-view-'+t);if(v)v.style.display=t===tab?'':'none';
     const b=document.getElementById('btn-tab-kt-'+t);if(b)b.className='btn btn-primary'+(t===tab?'':' outline');
   });

@@ -2035,6 +2035,117 @@
           { orderNumber: 'RR-2612-001', vin: 'RLLV600000000301', model: 'VF 6 Plus', statusLabel: 'Chờ đối chiếu', amount: 745000000, outstandingAmount: 145000000 },
         ],
       },
+      accountingDms: {
+        syncedAt: todayIso,
+        settledWos: [
+          {
+            woNumber: 'S42001-WO-261221-0015',
+            date: todayIso.slice(0, 10),
+            plate: '66A54880',
+            vin: 'RLLV6000000001234',
+            cvdv: 'Dương Châu Chánh',
+            category: 'REPAIR',
+            revWarranty: 0,
+            revRepair: 3250000,
+            revBodyPaint: 0,
+            revInternal: 0,
+            partsAmount: 2150000,
+            laborAmount: 1100000,
+            netAmount: 3250000,
+            grossAmount: 3510000,
+            vatRatePct: 8,
+          },
+          {
+            woNumber: 'S42001-WO-261220-0042',
+            date: dAgo(1).slice(0, 10),
+            plate: '66A14493',
+            vin: 'RLLV5000000005678',
+            cvdv: 'Ngô Thị Như Ý',
+            category: 'WARRANTY',
+            revWarranty: 6850000,
+            revRepair: 0,
+            revBodyPaint: 0,
+            revInternal: 0,
+            partsAmount: 5600000,
+            laborAmount: 1250000,
+            netAmount: 6850000,
+            grossAmount: 7398000,
+            vatRatePct: 8,
+          },
+          {
+            woNumber: 'S42001-WO-261219-0019',
+            date: dAgo(2).slice(0, 10),
+            plate: '66H03773',
+            vin: 'RLLV8000000009988',
+            cvdv: 'Nguyễn Hoàng Phúc',
+            category: 'BODY_PAINT',
+            revWarranty: 0,
+            revRepair: 0,
+            revBodyPaint: 14500000,
+            revInternal: 0,
+            partsAmount: 9800000,
+            laborAmount: 4700000,
+            netAmount: 14500000,
+            grossAmount: 15660000,
+            vatRatePct: 8,
+          },
+        ],
+        wcsSubmissions: [
+          {
+            wcsNumber: 'WCS-S42001-26-12-0001',
+            status: 'APPROVED',
+            statusLabel: 'VF Đã phê duyệt',
+            claimCount: 28,
+            totalAmount: 184500000,
+            approvedAmount: 181200000,
+            date: dAgo(3).slice(0, 10),
+            period: todayIso.slice(0, 7),
+          },
+          {
+            wcsNumber: 'WCS-S42001-26-11-0002',
+            status: 'PAID',
+            statusLabel: 'VF Đã thanh toán',
+            claimCount: 42,
+            totalAmount: 296000000,
+            approvedAmount: 296000000,
+            date: dAgo(15).slice(0, 10),
+            period: todayIso.slice(0, 7),
+          },
+        ],
+        purchaseOrders: [
+          {
+            poNumber: 'S42001PO26121802',
+            orderType: 'URGENT_VOR',
+            orderTypeLabel: 'Urgent VOR',
+            status: 'DELIVERED',
+            statusLabel: 'Đã giao',
+            date: dAgo(2).slice(0, 10),
+            workOrderNumber: 'S42001-WO-261215-0012',
+            plate: '66A54880',
+            itemCount: 2,
+            partSummary: 'Cụm đèn pha LED trái VF 6',
+            totalAmount: 12420000,
+            supplier: 'VinFast Phụ tùng',
+          },
+          {
+            poNumber: 'S42001PO26121905',
+            orderType: 'VOR',
+            orderTypeLabel: 'VOR',
+            status: 'RECEIVED',
+            statusLabel: 'Đã nhập kho',
+            date: dAgo(1).slice(0, 10),
+            workOrderNumber: 'S42001-WO-261218-0041',
+            plate: '66A14493',
+            itemCount: 1,
+            partSummary: 'Cảm biến ABS trước phải',
+            totalAmount: 2160000,
+            supplier: 'VinFast Phụ tùng',
+          },
+        ],
+        receivables: [
+          { orderNumber: 'RR-2612-001', vin: 'RLLV600000000301', model: 'VF 6 Plus', statusLabel: 'Chờ đối chiếu', amount: 745000000, outstandingAmount: 145000000 },
+        ],
+      },
     };
   }
 
@@ -2365,7 +2476,9 @@
       const msg =
         mode === 'appointments'
           ? '📅 Đang mở phiên DMS để kéo Lịch hẹn (sẽ tự quay lại App)...'
-          : '⚡ Đang mở phiên DMS để kéo dữ liệu (sẽ tự quay lại App)...';
+          : mode === 'accounting'
+            ? '💳 Đang mở phiên DMS để kéo WO quyết toán, Bảng kê WCS & Đơn PT cho Kế toán...'
+            : '⚡ Đang mở phiên DMS để kéo dữ liệu (sẽ tự quay lại App)...';
       if (window.__S42001_DMS_BRIDGE__ && typeof window.__S42001_DMS_BRIDGE__.startRelay === 'function') {
         tlToast(msg, 'ok');
         await window.__S42001_DMS_BRIDGE__.startRelay(returnUrl, mode);
@@ -2377,6 +2490,82 @@
         return true;
       }
       return false;
+    },
+    async syncAccountingFromDms(opts = {}) {
+      if (TL._isSyncing) return tlToast('⏳ Đang đồng bộ từ DMS, chờ vài giây...', 'warn');
+      const engine = window.S42001DmsEngine;
+      const bridgeInfo = engine && typeof engine.detectBridge === 'function' ? await engine.detectBridge(400) : null;
+      if (!bridgeInfo) {
+        if (TL.gistId && TL.gistToken) {
+          return this.pullFromGist(true);
+        }
+        this.openSyncModal(
+          '👉 Để kéo dữ liệu DMS về mục Kế toán: cài "⬇️ Cầu nối DMS v2.0.2" (Tampermonkey trên PC / Stay trên iPhone) HOẶC nhập Secret Gist ID & Token để kéo bản đồng bộ từ máy GĐX.',
+          'info'
+        );
+        return;
+      }
+      if (!engine || typeof engine.syncAccountingOnly !== 'function') {
+        return this.syncDirectFromDms(opts);
+      }
+      TL._isSyncing = true;
+      updateTroLyBadges();
+      this._setProgressBanner('💳 Đang kéo WO quyết toán, WCS & Đơn PT từ VinFast DMS...', false);
+      try {
+        const res = await engine.syncAccountingOnly({
+          onProgress: (m) => this._setProgressBanner('💳 ' + m, false),
+          retry429BaseDelayMs: opts.retry429BaseDelayMs,
+          pageDelayMs: opts.pageDelayMs,
+          detailDelayMs: opts.detailDelayMs,
+        });
+        const nextPayload = Object.assign({}, TL.syncPayload || { schemaVersion: 2, dealerCode: 'S42001' });
+        nextPayload.syncedAt = res.accountingDms?.syncedAt || new Date().toISOString();
+        nextPayload.syncSource = 'direct_dms_accounting';
+        nextPayload.accountingDms = res.accountingDms;
+        if (res.dailyRevenue) nextPayload.dailyRevenue = res.dailyRevenue;
+        TL.syncPayload = nextPayload;
+        TL.isDemoMode = false;
+        tlPersist();
+        if (typeof window.closeModal === 'function') window.closeModal('modal-tl-sync');
+        renderTroLyDms();
+        renderKhoXeMoi();
+        if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
+        const st = res.stats || {};
+        tlToast(
+          `✅ Đã đồng bộ DMS Kế toán: ${st.accountingWoCount || 0} WO quyết toán · ${st.accountingWcsCount || 0} bảng kê WCS · ${st.accountingPoCount || 0} đơn PO!`
+        );
+        if (TL.gistToken && typeof engine.backupToGist === 'function') {
+          engine
+            .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: nextPayload })
+            .then((gRes) => {
+              if (gRes && gRes.gistId && gRes.gistId !== TL.gistId) {
+                TL.gistId = gRes.gistId;
+                tlPersist();
+              }
+            })
+            .catch(() => {});
+        }
+      } catch (err) {
+        if (err && err.code === 'DMS_AUTH_REQUIRED') {
+          if (bridgeInfo && bridgeInfo.supportsRelay && opts.allowRelay !== false) {
+            TL._isSyncing = false;
+            this._setProgressBanner('', true);
+            updateTroLyBadges();
+            await this.startRelaySync('accounting');
+            return;
+          }
+          this.openSyncModal(
+            '⬆️ Cần cập nhật Cầu nối DMS lên v2.0.2 để tự kéo dữ liệu Kế toán qua phiên Safari DMS.',
+            'warn'
+          );
+        } else {
+          tlToast('❌ Lỗi đồng bộ DMS Kế toán: ' + (err?.message || err), 'err');
+        }
+      } finally {
+        TL._isSyncing = false;
+        this._setProgressBanner('', true);
+        updateTroLyBadges();
+      }
     },
     async syncLichHenFromDms(opts = {}) {
       if (TL._isSyncing) return tlToast('⏳ Đang đồng bộ từ DMS, chờ vài giây...', 'warn');
@@ -2423,7 +2612,7 @@
             return;
           }
           this.openSyncModal(
-            '⬆️ Cần cập nhật Cầu nối DMS lên v2.0.1 để tự kéo Lịch hẹn bằng phiên Safari DMS.',
+            '⬆️ Cần cập nhật Cầu nối DMS lên v2.0.2 để tự kéo Lịch hẹn bằng phiên Safari DMS.',
             'warn'
           );
         } else {
@@ -2466,6 +2655,40 @@
           return true;
         }
 
+        // Trường hợp đồng bộ riêng Kế toán DMS (WO quyết toán + WCS + PO + Công nợ)
+        if (wrapped.mode === 'accounting' && wrapped.accountingDms) {
+          const nextPayload = Object.assign({}, TL.syncPayload || { schemaVersion: 2, dealerCode: 'S42001' });
+          nextPayload.syncedAt = wrapped.accountingDms.syncedAt || wrapped.syncedAt || new Date().toISOString();
+          nextPayload.syncSource = 'direct_dms_accounting';
+          nextPayload.accountingDms = wrapped.accountingDms;
+          if (wrapped.dailyRevenue) nextPayload.dailyRevenue = wrapped.dailyRevenue;
+          TL.syncPayload = nextPayload;
+          TL.isDemoMode = false;
+          tlPersist();
+          renderTroLyDms();
+          renderKhoXeMoi();
+          updateTroLyBadges();
+          if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
+          if (typeof window.goPane === 'function') window.goPane('pane-kt');
+          if (typeof window.switchKtTab === 'function') window.switchKtTab('dms');
+          const st = wrapped.stats || {};
+          tlToast(
+            `✅ Đã đồng bộ DMS Kế toán: ${st.accountingWoCount || 0} WO quyết toán · ${st.accountingWcsCount || 0} bảng kê WCS · ${st.accountingPoCount || 0} đơn PO!`
+          );
+          if (TL.gistToken && typeof engine.backupToGist === 'function') {
+            engine
+              .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: nextPayload })
+              .then((gRes) => {
+                if (gRes && gRes.gistId && gRes.gistId !== TL.gistId) {
+                  TL.gistId = gRes.gistId;
+                  tlPersist();
+                }
+              })
+              .catch(() => {});
+          }
+          return true;
+        }
+
         if (!wrapped.payload) return false;
         const appts = Array.isArray(wrapped.payload.serviceAppointments) ? wrapped.payload.serviceAppointments : [];
         let apptMg = null;
@@ -2480,10 +2703,11 @@
         tlPersist();
         renderTroLyDms();
         renderKhoXeMoi();
+        if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
         updateTroLyBadges();
         const st = wrapped.stats || {};
         tlToast(
-          `✅ Đã đổ dữ liệu DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W${apptMg ? ` · ${apptMg.total} lịch hẹn` : ''} · ${st.vehicleTotal || 0} xe mới!`
+          `✅ Đã đổ dữ liệu DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W${st.accountingWoCount ? ` · ${st.accountingWoCount} WO KT` : ''}${apptMg ? ` · ${apptMg.total} lịch hẹn` : ''} · ${st.vehicleTotal || 0} xe mới!`
         );
         if (TL.gistToken && typeof engine.backupToGist === 'function') {
           engine
@@ -2531,11 +2755,12 @@
         if (typeof window.closeModal === 'function') window.closeModal('modal-tl-sync');
         renderTroLyDms();
         renderKhoXeMoi();
+        if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
         const st = res.stats || {};
         tlToast(
-          `✅ Đã đổ dữ liệu trực tiếp từ DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W${apptMg ? ` · ${apptMg.total} lịch hẹn` : ''} · ${st.vehicleTotal || 0} xe mới!`
+          `✅ Đã đổ dữ liệu trực tiếp từ DMS: ${(st.wcCount || 0) + (st.wtCount || 0)} chờ duyệt · ${st.woMissingCount || 0} WO tồn W${st.accountingWoCount ? ` · ${st.accountingWoCount} WO KT` : ''}${apptMg ? ` · ${apptMg.total} lịch hẹn` : ''} · ${st.vehicleTotal || 0} xe mới!`
         );
-        // Nếu có cấu hình sẵn Secret Gist, tự động sao lưu ngầm để điện thoại khác mở ra cũng có bản mới nhất
+        // Nếu có cấu hình sẵn Secret Gist, tự động sao lưu ngầm để điện thoại/máy kế toán khác mở ra cũng có bản mới nhất
         if (TL.gistToken && typeof engine.backupToGist === 'function') {
           engine
             .backupToGist({ token: TL.gistToken, gistId: TL.gistId, payload: cleanPayload })
@@ -2550,7 +2775,7 @@
       } catch (err) {
         if (err && err.code === 'BRIDGE_NOT_INSTALLED') {
           this.openSyncModal(
-            '⚠️ Trình duyệt này chưa cài Cầu nối DMS. Bấm "⬇️ Cài / Cập nhật Cầu nối v2.0" (Tampermonkey trên PC hoặc Stay trên iPhone Safari) rồi tải lại trang.',
+            '⚠️ Trình duyệt này chưa cài Cầu nối DMS. Bấm "⬇️ Cài / Cập nhật Cầu nối v2.0.2" (Tampermonkey trên PC hoặc Stay trên iPhone Safari) rồi tải lại trang.',
             'warn'
           );
         } else if (err && err.code === 'DMS_AUTH_REQUIRED') {
@@ -2559,16 +2784,16 @@
             TL._isSyncing = false;
             this._setProgressBanner('', true);
             updateTroLyBadges();
-            this.startRelaySync();
+            await this.startRelaySync('all');
             return;
           }
           if (opts.silentOnAuthError) return;
           if (bridgeInfo && !bridgeInfo.supportsRelay) {
-            tlToast('⬆️ Cần nâng cấp Cầu nối DMS lên v2.0 để chạy mượt trên iPhone Safari/Stay!', 'warn');
+            tlToast('⬆️ Cần nâng cấp Cầu nối DMS lên v2.0.2 để chạy mượt trên iPhone Safari/Stay!', 'warn');
             this.openSyncModal(
               '⬆️ Cầu nối trên trình duyệt anh đang là bản cũ v' +
                 (bridgeInfo.version || '1.0.0') +
-                ' (iPhone Safari/Stay chặn cookie chéo tên miền). Bấm "⬇️ Cài / Cập nhật Cầu nối v2.0" bên dưới để cập nhật trong Stay, tải lại trang App rồi bấm "⚡ Cập nhật DMS" — hệ thống sẽ tự kéo dữ liệu trực tiếp từ phiên DMS và quay lại App!',
+                ' (iPhone Safari/Stay chặn cookie chéo tên miền). Bấm "⬇️ Cài / Cập nhật Cầu nối v2.0.2" bên dưới để cập nhật trong Stay, tải lại trang App rồi bấm "⚡ Cập nhật DMS" — hệ thống sẽ tự kéo dữ liệu trực tiếp từ phiên DMS và quay lại App!',
               'warn'
             );
           } else {
@@ -2613,6 +2838,7 @@
         if (typeof window.closeModal === 'function') window.closeModal('modal-tl-sync');
         renderTroLyDms();
         renderKhoXeMoi();
+        if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
         tlToast('✅ Đã đồng bộ dữ liệu mới nhất từ DMS thành công!');
       } catch (err) {
         tlToast('❌ Đồng bộ Gist thất bại: ' + err.message, 'err');
@@ -2629,6 +2855,7 @@
         if (typeof window.closeModal === 'function') window.closeModal('modal-tl-sync');
         renderTroLyDms();
         renderKhoXeMoi();
+        if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
         tlToast('✅ Đã nạp gói dữ liệu DMS thành công!');
       } catch (err) {
         tlToast('❌ JSON không hợp lệ: ' + err.message, 'err');
@@ -2641,6 +2868,7 @@
       if (typeof window.closeModal === 'function') window.closeModal('modal-tl-sync');
       renderTroLyDms();
       renderKhoXeMoi();
+      if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
       tlToast('🧪 Đã nạp dữ liệu mẫu để anh xem trước toàn bộ giao diện!');
     },
     clearSync() {
@@ -2649,6 +2877,7 @@
       tlPersist();
       renderTroLyDms();
       renderKhoXeMoi();
+      if (window.KT3SApp && typeof window.KT3SApp.renderAll === 'function') window.KT3SApp.renderAll();
       tlToast('✅ Đã xóa bản đồng bộ, quay về dữ liệu nội bộ App 3S');
     },
     // Kho xe mới actions

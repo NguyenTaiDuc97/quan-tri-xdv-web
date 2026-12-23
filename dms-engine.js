@@ -8875,12 +8875,14 @@ async function scanLevel1Queue(options = {}) {
     errors.push({ scope: 'WT_LIST', message: err.message, status: err.status || null });
   }
 
-  // 2. Lấy bảng kê WCS gần đây để kiểm tra WC-15
+  // 2. Lấy bảng kê WCS gần đây để kiểm tra WC-15 (tái sử dụng cho phân hệ Kế toán)
   const wcToWcsMap = new Map();
+  let rawWcsList = [];
   try {
     onProgress('Đang kiểm tra bảng kê WCS (WC-15)...');
     const wcsPage = await client.getClaimSubmissionsPage({ page: 1, limit: 30 });
     const wcsList = extractList(wcsPage).items || [];
+    rawWcsList = wcsList;
     const activeWcs = wcsList.slice(0, 10);
     await client.mapWithConcurrency(activeWcs, async (wcs) => {
       const wcsId = getRecordId(wcs);
@@ -9169,6 +9171,7 @@ async function scanLevel1Queue(options = {}) {
     totalRawWo: rawWoList.length,
     rawWcList,
     rawWoList,
+    rawWcsList,
     wcResults,
     wtResults,
     opsControl: {
@@ -9246,6 +9249,7 @@ async function scanPartsOrders(options = {}) {
   return {
     discovery,
     audit,
+    rawOrders: allOrders,
     rawOrderCount: allOrders.length,
     rawInventoryCount: allInventory.length,
   };
@@ -10199,6 +10203,20 @@ async function scanVehicleStock(options = {}) {
       count: payload.serviceAppointments.length,
     };
 
+    const accountingWosSource =
+      (revRes && Array.isArray(revRes.enrichedWos) && revRes.enrichedWos.length > 0)
+        ? revRes.enrichedWos
+        : (woRes && Array.isArray(woRes.enrichedWos) && woRes.enrichedWos.length > 0)
+          ? woRes.enrichedWos
+          : (level1Res.rawWoList || []);
+    payload.accountingDms = buildAccountingDmsSnapshot({
+      enrichedWos: accountingWosSource,
+      rawWcsList: level1Res.rawWcsList || [],
+      rawPartOrders: partsRes?.rawOrders || [],
+      revReport: revRes?.report || null,
+      vehicleStock: vehRes?.analysis || payload.vehicleStock || null,
+    });
+
     return {
       payload,
       sessionExpired,
@@ -10211,6 +10229,9 @@ async function scanVehicleStock(options = {}) {
         partsCount: (payload.partsItems || []).length,
         vehicleTotal: Number(payload.vehicleStock?.summary?.totalAll || 0),
         appointmentsCount: payload.serviceAppointments.length,
+        accountingWoCount: (payload.accountingDms?.settledWos || []).length,
+        accountingWcsCount: (payload.accountingDms?.wcsSubmissions || []).length,
+        accountingPoCount: (payload.accountingDms?.purchaseOrders || []).length,
       },
     };
   }
@@ -10484,6 +10505,367 @@ async function scanVehicleStock(options = {}) {
     return res;
   }
 
+  // ========================================================================
+  // ACCOUNTING DMS SNAPSHOT & FAST SYNC (CHỈ ĐỌC GET — không chứa SĐT/PII KH)
+  // ========================================================================
+  function normalizeWcsForAccounting(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const str = (v) => (v == null ? "" : String(v).trim());
+    const wcsNumber = str(pickFirst(raw, ["submissionNumber", "wcsNumber", "code", "number", "id"]));
+    if (!wcsNumber) return null;
+    const rawStatus = str(pickFirst(raw, ["status", "submissionStatus", "approvalStatus", "paymentStatus", "state"]));
+    const statusUp = rawStatus.toUpperCase();
+    let statusLabel = rawStatus || "Đang xử lý";
+    if (/PAID|SETTLED|COMPLETED/i.test(statusUp)) statusLabel = "VF Đã thanh toán";
+    else if (/APPROVED|ACCEPT/i.test(statusUp)) statusLabel = "VF Đã phê duyệt";
+    else if (/SUBMIT|PENDING|REVIEW/i.test(statusUp)) statusLabel = "Chờ VF duyệt / TT";
+    else if (/REJECT|RETURN|DECLIN/i.test(statusUp)) statusLabel = "Bị trả về / Từ chối";
+    else if (/DRAFT/i.test(statusUp)) statusLabel = "Bản nháp";
+
+    const lines = pickFirst(raw, ["lines", "warrantyClaims", "claims", "claimItems", "items"]) || [];
+    const claimCount =
+      Number(pickFirst(raw, ["claimCount", "totalClaims", "numberOfClaims", "lineCount"])) ||
+      (Array.isArray(lines) ? lines.length : 0);
+
+    const totalAmount =
+      Math.round(
+        Number(
+          pickFirst(raw, [
+            "totalAmountInclTax",
+            "totalApprovedAmountInclTax",
+            "totalRequestedAmountInclTax",
+            "totalAmount",
+            "requestedAmount",
+            "totalAmountExclTax",
+            "amount",
+            "grandTotal",
+          ])
+        ) || 0
+      );
+    const approvedAmount =
+      Math.round(
+        Number(
+          pickFirst(raw, [
+            "approvedAmountInclTax",
+            "approvedAmount",
+            "totalApprovedAmount",
+            "paidAmount",
+            "settledAmount",
+          ])
+        ) || 0
+      );
+
+    const createdP = toVnDateParts(pickFirst(raw, ["submittedAt", "submissionDate", "createdAt", "createdDate", "updatedAt"]));
+    const period = str(pickFirst(raw, ["period", "submissionPeriod", "billingMonth", "month"])) || (createdP.date ? createdP.date.slice(0, 7) : "");
+
+    return {
+      wcsNumber,
+      status: rawStatus,
+      statusLabel,
+      claimCount,
+      totalAmount,
+      approvedAmount: approvedAmount || (/APPROVED|PAID|SETTLED/i.test(statusUp) ? totalAmount : 0),
+      date: createdP.date || "",
+      period,
+    };
+  }
+
+  function normalizePoForAccounting(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const norm = normalizePartOrderRecord(raw, CONFIG);
+    if (!norm || !norm.orderNumber || norm.orderNumber === MISSING_DATA_LABEL) return null;
+
+    let totalAmount =
+      Number(
+        pickFirst(raw, [
+          "totalAmountInclTax",
+          "grandTotal",
+          "totalAmount",
+          "totalCost",
+          "totalValue",
+          "totalPrice",
+          "totalAmountExclTax",
+          "subTotal",
+          "amount",
+        ])
+      ) || 0;
+
+    if (!totalAmount) {
+      const rawLines = pickFirst(raw, ["items", "orderItems", "lineItems", "partOrderItems", "parts", "details"]) || [];
+      if (Array.isArray(rawLines) && rawLines.length > 0) {
+        totalAmount = rawLines.reduce((sum, li) => {
+          const lineAmt = Number(pickFirst(li, ["totalAmountInclTax", "totalAmount", "totalPrice", "lineTotal", "amount", "extendedPrice"])) || 0;
+          if (lineAmt > 0) return sum + lineAmt;
+          const price = Number(pickFirst(li, ["unitPriceInclTax", "unitPrice", "price", "cost", "dealerPrice"])) || 0;
+          const qty = Number(pickFirst(li, ["orderedQty", "quantity", "qty", "requestedQuantity"])) || 1;
+          return sum + price * qty;
+        }, 0);
+      }
+    }
+
+    const dtP = toVnDateParts(pickFirst(raw, ["receivedAt", "deliveredAt", "orderDate", "createdAt", "orderedAt"]));
+    const rawStatus = String(pickFirst(raw, ["status", "orderStatus", "poStatus", "deliveryStatus"]) || norm.statusGroup || "").trim();
+    const statusMap = {
+      RECEIVED: "Đã nhập kho",
+      DELIVERED: "Đã giao",
+      PARTIAL: "Giao một phần",
+      BACKORDER: "Đang Backorder",
+      IN_TRANSIT: "Đang vận chuyển",
+      ORDERED: "Đã đặt hàng",
+      OPEN: "Đang mở",
+      CANCELLED: "Đã hủy",
+    };
+
+    return {
+      poNumber: norm.orderNumber,
+      orderType: norm.orderType || "NORMAL",
+      orderTypeLabel: norm.orderTypeLabel || norm.orderType || "Đơn thường",
+      status: rawStatus,
+      statusLabel: statusMap[norm.statusGroup] || rawStatus || "Đang xử lý",
+      date: dtP.date || "",
+      workOrderNumber: norm.workOrderNumber || "",
+      plate: norm.licensePlate || "",
+      itemCount: Array.isArray(norm.items) ? norm.items.length : 0,
+      partSummary: Array.isArray(norm.items) && norm.items.length > 0
+        ? norm.items.slice(0, 2).map((i) => i.partName || i.partCode).filter(Boolean).join("; ")
+        : "",
+      totalAmount: Math.round(totalAmount),
+      supplier: String(pickFirst(raw, ["supplierName", "vendorName", "warehouseName"]) || "VinFast Phụ tùng").trim(),
+    };
+  }
+
+  function buildAccountingDmsSnapshot({ enrichedWos = [], rawWcsList = [], rawPartOrders = [], revReport = null, vehicleStock = null } = {}) {
+    const vatRate = Number(CONFIG?.revenueReport?.vatRate ?? 0.08);
+    const seenWo = new Set();
+    const settledWos = [];
+
+    for (const rawWo of Array.isArray(enrichedWos) ? enrichedWos : []) {
+      const cls = classifyWorkOrderRevenue(rawWo, CONFIG);
+      if (!cls || !cls.workOrderNumber) continue;
+      const key = String(cls.workOrderNumber).trim().toUpperCase();
+      if (seenWo.has(key)) continue;
+      seenWo.add(key);
+
+      const netAmount = Math.round(Number(cls.revTotal) || 0);
+      if (netAmount <= 0) continue;
+
+      const rawGross = Number(
+        pickFirst(rawWo, ["totalAmountInclTax", "totalInclTax", "grandTotal", "finalAmount"])
+      ) || 0;
+      const partsAmount = Math.round(
+        (Number(cls.revWarrantyParts) || 0) +
+        (Number(cls.revRepairParts) || 0) +
+        (Number(cls.revBodyPaintParts) || 0)
+      );
+      const laborAmount = Math.round(
+        (Number(cls.revWarrantyLabor) || 0) +
+        (Number(cls.revRepairLabor) || 0) +
+        (Number(cls.revBodyPaintLabor) || 0)
+      );
+      const grossAmount = rawGross >= netAmount ? Math.round(rawGross) : Math.round(netAmount * (1 + vatRate));
+
+      settledWos.push({
+        woNumber: cls.workOrderNumber,
+        date: cls.ymd || "",
+        plate: cls.licensePlate || "",
+        vin: cls.vin || "",
+        cvdv: cls.cvdvFullName && cls.cvdvFullName !== MISSING_DATA_LABEL ? cls.cvdvFullName : "",
+        category: cls.primaryVisit || "REPAIR",
+        revWarranty: Math.round(Number(cls.revWarranty) || 0),
+        revRepair: Math.round(Number(cls.revRepair) || 0),
+        revBodyPaint: Math.round(Number(cls.revBodyPaint) || 0),
+        revInternal: Math.round(Number(cls.revInternal) || 0),
+        partsAmount,
+        laborAmount,
+        netAmount,
+        grossAmount,
+        vatRatePct: Math.round(vatRate * 100),
+      });
+    }
+
+    settledWos.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.woNumber).localeCompare(String(a.woNumber)));
+
+    const wcsSubmissions = (Array.isArray(rawWcsList) ? rawWcsList : [])
+      .map(normalizeWcsForAccounting)
+      .filter(Boolean)
+      .slice(0, 40);
+
+    const purchaseOrders = (Array.isArray(rawPartOrders) ? rawPartOrders : [])
+      .map(normalizePoForAccounting)
+      .filter(Boolean)
+      .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")))
+      .slice(0, 60);
+
+    const receivables = Array.isArray(vehicleStock?.receivableList)
+      ? vehicleStock.receivableList.slice(0, 60).map((r) => ({
+          orderNumber: String(r.orderNumber || r.vin || "—"),
+          vin: String(r.vin || ""),
+          model: String(r.model || "—"),
+          statusLabel: String(r.statusLabel || "—"),
+          amount: Math.round(Number(r.amount) || 0),
+          outstandingAmount: Math.round(Number(r.outstandingAmount) || 0),
+        }))
+      : [];
+
+    return {
+      syncedAt: new Date().toISOString(),
+      settledWos: settledWos.slice(0, 250),
+      wcsSubmissions,
+      purchaseOrders,
+      receivables,
+      revenueSummary: revReport
+        ? {
+            reportDate: revReport.reportDate || "",
+            day: revReport.day || {},
+            mtd: revReport.mtd || {},
+            cvdv: revReport.cvdv || {},
+          }
+        : null,
+    };
+  }
+
+  /**
+   * Quét nhanh riêng dữ liệu DMS cho Kế toán (3 bước, bỏ qua ảnh WC/WT & lịch hẹn):
+   * 1) WO đã quyết toán + Doanh thu tháng, 2) Bảng kê Bảo hành WCS, 3) Đơn đặt hàng Phụ tùng (PO) + Công nợ bán hàng.
+   */
+  async function syncAccountingOnly(options = {}) {
+    const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
+    let chosenFetchFn = null;
+    if (options.useNativeFetch) {
+      chosenFetchFn = typeof options.fetchFn === "function"
+        ? options.fetchFn
+        : (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+    } else if (typeof options.fetchFn === "function") {
+      chosenFetchFn = options.fetchFn;
+    } else {
+      const bridge = await detectBridge(450);
+      if (!bridge) {
+        const err = new Error("Chưa cài Cầu nối DMS (dms-bridge.user.js) trên trình duyệt này.");
+        err.code = "BRIDGE_NOT_INSTALLED";
+        throw err;
+      }
+      chosenFetchFn = bridgeFetch;
+    }
+
+    const client = createDmsClient({
+      baseUrl: CONFIG?.api?.baseUrl,
+      pageLimit: CONFIG?.api?.pageLimit || 50,
+      maxConcurrency: 2,
+      retry429Max: 3,
+      retry429BaseDelayMs: Number(options.retry429BaseDelayMs ?? 2500),
+      pageDelayMs: Number(options.pageDelayMs ?? 350),
+      fetchFn: chosenFetchFn,
+    });
+
+    onProgress("🔑 Đang kiểm tra phiên VinFast DMS...");
+    try {
+      await client.get("warranty/claims", { page: 1, limit: 1 }, { retry429Max: 1 });
+    } catch (err) {
+      if (err && (err.status === 401 || err.status === 403)) {
+        const authErr = new Error("Phiên đăng nhập VinFast DMS đã hết hạn hoặc chưa đăng nhập.");
+        authErr.code = "DMS_AUTH_REQUIRED";
+        authErr.status = err.status;
+        throw authErr;
+      }
+      throw err;
+    }
+
+    let sessionExpired = false;
+    let rateLimited = false;
+    const errors = [];
+
+    // Bước 1: WO đã quyết toán & Doanh thu tháng
+    onProgress("1/3 💰 Đang quét WO đã quyết toán & Doanh thu tháng...");
+    let revRes = null;
+    try {
+      revRes = await scanDailyRevenueData({
+        config: CONFIG,
+        client,
+        pageDelayMs: Number(options.pageDelayMs ?? 400),
+        detailDelayMs: Number(options.detailDelayMs ?? 120),
+        onProgress: (m) => onProgress("1/3 " + m),
+      });
+      if (revRes?.sessionExpired) sessionExpired = true;
+      if (revRes?.rateLimited) rateLimited = true;
+    } catch (err) {
+      if (err?.status === 401) sessionExpired = true;
+      else errors.push({ step: "revenue", message: err?.message || String(err) });
+    }
+
+    // Bước 2: Bảng kê Bảo hành WCS
+    let rawWcsList = [];
+    if (!sessionExpired) {
+      onProgress("2/3 📑 Đang đọc Bảng kê Bảo hành WCS...");
+      try {
+        const wcsPage = await client.getClaimSubmissionsPage({ page: 1, limit: 30 });
+        rawWcsList = extractList(wcsPage).items || [];
+      } catch (err) {
+        if (err?.status === 401) sessionExpired = true;
+        else errors.push({ step: "wcs", message: err?.message || String(err) });
+      }
+    }
+
+    // Bước 3: Đơn đặt Phụ tùng (PO) + Công nợ bán hàng (nếu có)
+    let partsRes = null;
+    let vehRes = null;
+    if (!sessionExpired) {
+      onProgress("3/3 📦 Đang đọc Đơn mua Phụ tùng (PO) & Công nợ đối chiếu...");
+      try {
+        partsRes = await scanPartsOrders({
+          config: CONFIG,
+          client,
+          rawWoList: revRes?.enrichedWos || [],
+          onProgress: (m) => onProgress("3/3 " + m),
+        });
+        if (partsRes?.discovery?.sessionExpired) sessionExpired = true;
+      } catch (err) {
+        if (err?.status === 401) sessionExpired = true;
+        else errors.push({ step: "parts", message: err?.message || String(err) });
+      }
+      if (!sessionExpired) {
+        try {
+          vehRes = await scanVehicleStock({
+            config: CONFIG,
+            client,
+            maxPages: 2,
+            pageDelayMs: Number(options.pageDelayMs ?? 300),
+            onProgress: () => {},
+          });
+        } catch (_) {
+          // Không chặn nếu tài khoản kế toán không có quyền xem kho xe bán hàng
+        }
+      }
+    }
+
+    if (sessionExpired && !(revRes?.enrichedWos?.length) && !rawWcsList.length && !(partsRes?.rawOrders?.length)) {
+      const authErr = new Error("Phiên đăng nhập VinFast DMS đã hết hạn giữa chừng.");
+      authErr.code = "DMS_AUTH_REQUIRED";
+      throw authErr;
+    }
+
+    const accountingDms = buildAccountingDmsSnapshot({
+      enrichedWos: revRes?.enrichedWos || [],
+      rawWcsList,
+      rawPartOrders: partsRes?.rawOrders || [],
+      revReport: revRes?.report || null,
+      vehicleStock: vehRes?.analysis || null,
+    });
+
+    return {
+      accountingDms,
+      dailyRevenue: revRes?.report || null,
+      sessionExpired,
+      rateLimited,
+      errors,
+      stats: {
+        accountingWoCount: accountingDms.settledWos.length,
+        accountingWcsCount: accountingDms.wcsSubmissions.length,
+        accountingPoCount: accountingDms.purchaseOrders.length,
+        receivableCount: accountingDms.receivables.length,
+      },
+    };
+  }
+
   async function backupToGist({ token, gistId, payload }) {
     // Tuyệt đối không đẩy danh sách Lịch hẹn (có tên + SĐT KH) lên GitHub Gist
     const safePayload = payload && typeof payload === "object" ? Object.assign({}, payload) : payload;
@@ -10494,13 +10876,14 @@ async function scanVehicleStock(options = {}) {
   }
 
   const engineApi = {
-    version: "1.8.0-direct-appt",
+    version: "1.9.0-direct-kt",
     config: CONFIG,
     hasDirectBridgeSync,
     detectBridge,
     consumeStoredPayload,
     syncAllFromDms,
     syncAppointmentsOnly,
+    syncAccountingOnly,
     backupToGist,
   };
   if (typeof window !== "undefined") window.S42001DmsEngine = engineApi;
