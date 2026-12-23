@@ -846,6 +846,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 }
 </style>
 <link rel="stylesheet" href="tro-ly-dms.css">
+<link rel="stylesheet" href="ketoan-xdv.css">
 </head>
 <body>
 
@@ -1940,10 +1941,14 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
       </div>
 
       <div class="pane" id="pane-kt">
-        <div class="flex gap8 mb12">
+        <div class="flex gap8 mb12" style="flex-wrap:wrap">
           <button id="btn-tab-kt-ycbh" class="btn btn-primary" onclick="switchKtTab('ycbh')">Thanh toán Bảo Hành (VF)</button>
           <button id="btn-tab-kt-bh" class="btn btn-primary outline" onclick="switchKtTab('bh')">Thanh toán Bảo Hiểm</button>
           <button id="btn-tab-kt-rsa" class="btn btn-primary outline" onclick="switchKtTab('rsa')">Thanh toán Cứu Hộ (RSA)</button>
+          <button id="btn-tab-kt-tonghop" class="btn btn-primary outline" onclick="switchKtTab('tonghop')">📊 Tổng hợp &amp; P&amp;L</button>
+          <button id="btn-tab-kt-quychi" class="btn btn-primary outline" onclick="switchKtTab('quychi')">💵 Quỹ &amp; Thu Chi</button>
+          <button id="btn-tab-kt-congno" class="btn btn-primary outline" onclick="switchKtTab('congno')">🤝 Công Nợ 131/331</button>
+          <button id="btn-tab-kt-socai" class="btn btn-primary outline" onclick="switchKtTab('socai')">📒 Sổ Cái &amp; VAT (TT99)</button>
         </div>
         <div id="kt-view-ycbh">
           <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">
@@ -2043,6 +2048,12 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
             <div id="empty-kt-rsa" style="padding:32px;text-align:center;color:var(--muted);display:none">🚨 Chưa có hồ sơ cứu hộ nào để đối soát.</div>
           </div>
         </div>
+
+        <!-- ADDED: Kế toán XDV VinFast 3S (chọn lọc từ open-ketoan, chuẩn TT 99/2025-TT-BTC) -->
+        <div id="kt-view-tonghop" style="display:none;"></div>
+        <div id="kt-view-quychi" style="display:none;"></div>
+        <div id="kt-view-congno" style="display:none;"></div>
+        <div id="kt-view-socai" style="display:none;"></div>
         </div>
 
       <div class="pane" id="pane-import">
@@ -4961,6 +4972,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 <div id="pt-tag-print"></div>
 <script src="dms-engine.js"></script>
 <script src="tro-ly-dms.js"></script>
+<script src="ketoan-xdv.js"></script>
 <script>
 // ============================================================
 // QUẢN TRỊ XƯỞNG 3S — Apps Script Edition
@@ -10422,7 +10434,14 @@ function deleteCSKH(id){if(!confirm('Xóa hồ sơ CSKH này?'))return;DB.cskh=D
 // ============================================================
 // KẾ TOÁN
 // ============================================================
-function switchKtTab(tab){currentKtTab=tab;document.getElementById('kt-view-ycbh').style.display=tab==='ycbh'?'':'none';document.getElementById('kt-view-bh').style.display=tab==='bh'?'':'none';document.getElementById('kt-view-rsa').style.display=tab==='rsa'?'':'none';document.getElementById('btn-tab-kt-ycbh').className='btn btn-primary'+(tab==='ycbh'?'':' outline');document.getElementById('btn-tab-kt-bh').className='btn btn-primary'+(tab==='bh'?'':' outline');document.getElementById('btn-tab-kt-rsa').className='btn btn-primary'+(tab==='rsa'?'':' outline');renderKT();}
+function switchKtTab(tab){
+  currentKtTab=tab;
+  ['ycbh','bh','rsa','tonghop','quychi','congno','socai'].forEach(t=>{
+    const v=document.getElementById('kt-view-'+t);if(v)v.style.display=t===tab?'':'none';
+    const b=document.getElementById('btn-tab-kt-'+t);if(b)b.className='btn btn-primary'+(t===tab?'':' outline');
+  });
+  renderKT();
+}
 function renderKT(){
   const q=(document.getElementById('search-kt')||{value:''}).value.toLowerCase();
   const ftt=(document.getElementById('f-kt-tt')||{value:''}).value;
@@ -10455,6 +10474,7 @@ function renderKT(){
     tbodyRsa.innerHTML=rsaRows.map(r=>{const k=DB.ktrsa[r.id]||{tt:'chua-gui'};const c=rsaTienObj(r);return`<tr><td class="mono fw7">${esc(r.maRsa)}</td><td class="mono fs11">${esc(r.bienSo)}</td><td class="fc-muted fs11">${esc(r.cvdv)}</td><td class="fc-muted fs11">${esc(r.dvch)||'—'}</td><td class="fw7">${c?fmtMoney(Math.round(c.tongThanhToan))+`<div class="fs10 fc-muted" style="font-weight:500">${c.nguon==='dms'?'📨 Đã đề xuất DMS':'🧮 Tạm tính'}</div>`:'<span class="fc-muted">—</span>'}</td><td>${ktRsaBadge(k.tt)}</td><td>${fmtD(k.ngayGuiKT)||'<span class="fc-muted">—</span>'}</td><td>${fmtD(k.ngayTT)||'<span class="fc-muted">—</span>'}</td><td class="fc-muted fs11">${esc(k.ghichu)||'—'}</td><td>${canEdit('kt')?`<button class="btn btn-ghost btn-xs" onclick="openKTModal('${r.id}','rsa')">✏️</button>`:''}</td></tr>`;}).join('');
     document.getElementById('empty-kt-rsa').style.display=rsaRows.length?'none':'block';
   }
+  try{if(window.KT3SApp&&typeof window.KT3SApp.renderAll==='function')window.KT3SApp.renderAll();}catch(e){console.error(e);}
 }
 function openKTModal(id,type){
   editKtId=id;editKtType=type;
