@@ -1947,6 +1947,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
           <button id="btn-tab-kt-rsa" class="btn btn-primary outline" onclick="switchKtTab('rsa')">Thanh toán Cứu Hộ (RSA)</button>
           <button id="btn-tab-kt-tonghop" class="btn btn-primary outline" onclick="switchKtTab('tonghop')">📊 Tổng hợp &amp; P&amp;L</button>
           <button id="btn-tab-kt-dms" class="btn btn-primary outline" onclick="switchKtTab('dms')">🔄 Đối Soát DMS<span id="tab-cnt-kt-dms"></span></button>
+          <button id="btn-tab-kt-hoadon" class="btn btn-primary outline" onclick="switchKtTab('hoadon')">🧾 Hóa Đơn VNPT<span id="tab-cnt-kt-hoadon"></span></button>
           <button id="btn-tab-kt-quychi" class="btn btn-primary outline" onclick="switchKtTab('quychi')">💵 Quỹ &amp; Thu Chi</button>
           <button id="btn-tab-kt-congno" class="btn btn-primary outline" onclick="switchKtTab('congno')">🤝 Công Nợ 131/331</button>
           <button id="btn-tab-kt-socai" class="btn btn-primary outline" onclick="switchKtTab('socai')">📒 Sổ Cái &amp; VAT (TT99)</button>
@@ -2053,6 +2054,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
         <!-- ADDED: Kế toán XDV VinFast 3S (chọn lọc từ open-ketoan, chuẩn TT 99/2025-TT-BTC) -->
         <div id="kt-view-tonghop" style="display:none;"></div>
         <div id="kt-view-dms" style="display:none;"></div>
+        <div id="kt-view-hoadon" style="display:none;"></div>
         <div id="kt-view-quychi" style="display:none;"></div>
         <div id="kt-view-congno" style="display:none;"></div>
         <div id="kt-view-socai" style="display:none;"></div>
@@ -4975,6 +4977,7 @@ table.lh-tbl td.lh-stick{position:sticky;left:0;z-index:2;background:#fff;box-sh
 <script src="dms-engine.js"></script>
 <script src="tro-ly-dms.js"></script>
 <script src="ketoan-xdv.js"></script>
+<script src="hoadon-vnpt.js"></script>
 <script>
 // ============================================================
 // QUẢN TRỊ XƯỞNG 3S — Apps Script Edition
@@ -10438,7 +10441,7 @@ function deleteCSKH(id){if(!confirm('Xóa hồ sơ CSKH này?'))return;DB.cskh=D
 // ============================================================
 function switchKtTab(tab){
   currentKtTab=tab;
-  ['ycbh','bh','rsa','tonghop','dms','quychi','congno','socai'].forEach(t=>{
+  ['ycbh','bh','rsa','tonghop','dms','hoadon','quychi','congno','socai'].forEach(t=>{
     const v=document.getElementById('kt-view-'+t);if(v)v.style.display=t===tab?'':'none';
     const b=document.getElementById('btn-tab-kt-'+t);if(b)b.className='btn btn-primary'+(t===tab?'':' outline');
   });
@@ -10462,7 +10465,7 @@ function renderKT(){
   // PATCH 2026-11-19: mọi hồ sơ trên Hồ sơ Bảo Hiểm đều tự liên thông sang Kế toán (trước đây chỉ hồ sơ đã có Ngày BH duyệt)
   const bhRows=monthScopedBH().filter(r=>(!fbh||(DB.ktbh[r.id]||{tt:'chua-xu-ly'}).tt===fbh));
   const tbodyBH=document.getElementById('tbody-kt-bh');
-  if(tbodyBH){const ktBHBadge=(tt)=>{const MAP={'chua-xu-ly':'badge-gray','can-bo-sung':'badge-red','da-xuat-hd':'badge-blue','tien-da-ve':'badge-green'};const LBL={'chua-xu-ly':'Chưa xử lý','can-bo-sung':'Cần bổ sung HS','da-xuat-hd':'Đã xuất HĐ','tien-da-ve':'Tiền đã về'};return`<span class="badge ${MAP[tt]||'badge-gray'}">${LBL[tt]||tt}`;};tbodyBH.innerHTML=bhRows.map((r,i)=>{const k=DB.ktbh[r.id]||{tt:'chua-xu-ly'};return`<tr><td class="mono fw7">${esc(r.bienSo)}</td><td>${esc(r.hangBH)}</td><td class="mono fs10">${esc(r.wo)}</td><td class="fc-muted fs11">${esc(r.cvdv)}</td><td style="text-align:right">${fmtMoney(r.gtBaoGia)}</td><td style="text-align:right"><span class="fw7">${fmtMoney(r.gt)}</span><div class="fs10 fc-muted">${r.ngayDuyet?'Duyệt '+fmtD(r.ngayDuyet):'⏳ Chờ BH duyệt'}</div></td><td>${ktBHBadge(k.tt)}</span></td><td>${fmtD(k.ngayXuatHD)||'<span class="fc-muted">—</span>'}</td><td>${fmtD(k.ngayTT)||'<span class="fc-muted">—</span>'}</td><td class="fc-muted fs11">${esc(k.ghichu)||'—'}</td><td>${canEdit('kt')?`<button class="btn btn-ghost btn-xs" onclick="openKTModal('${r.id}','bh')">✏️</button>`:''}</td></tr>`;}).join('');document.getElementById('empty-kt-bh').style.display=bhRows.length?'none':'block';}
+  if(tbodyBH){const ktBHBadge=(tt)=>{const MAP={'chua-xu-ly':'badge-gray','can-bo-sung':'badge-red','da-xuat-hd':'badge-blue','tien-da-ve':'badge-green'};const LBL={'chua-xu-ly':'Chưa xử lý','can-bo-sung':'Cần bổ sung HS','da-xuat-hd':'Đã xuất HĐ','tien-da-ve':'Tiền đã về'};return`<span class="badge ${MAP[tt]||'badge-gray'}">${LBL[tt]||tt}`;};tbodyBH.innerHTML=bhRows.map((r,i)=>{const k=DB.ktbh[r.id]||{tt:'chua-xu-ly'};return`<tr><td class="mono fw7">${esc(r.bienSo)}</td><td>${esc(r.hangBH)}</td><td class="mono fs10">${esc(r.wo)}</td><td class="fc-muted fs11">${esc(r.cvdv)}</td><td style="text-align:right">${fmtMoney(r.gtBaoGia)}</td><td style="text-align:right"><span class="fw7">${fmtMoney(r.gt)}</span><div class="fs10 fc-muted">${r.ngayDuyet?'Duyệt '+fmtD(r.ngayDuyet):'⏳ Chờ BH duyệt'}</div></td><td>${ktBHBadge(k.tt)}</span></td><td>${fmtD(k.ngayXuatHD)||'<span class="fc-muted">—</span>'}</td><td>${fmtD(k.ngayTT)||'<span class="fc-muted">—</span>'}</td><td class="fc-muted fs11">${esc(k.ghichu)||'—'}</td><td>${canEdit('kt')?`<div class="flex gap4"><button class="btn btn-ok btn-xs" onclick="window.VNPTInvApp&&window.VNPTInvApp.openFromBaoHiem('${r.id}')" title="Lập hóa đơn VNPT-Invoice (USB Token)">🧾</button><button class="btn btn-ghost btn-xs" onclick="openKTModal('${r.id}','bh')">✏️</button></div>`:''}</td></tr>`;}).join('');document.getElementById('empty-kt-bh').style.display=bhRows.length?'none':'block';}
   // RSA tab — công nợ Chi phí cứu hộ (CPCH), mục IV chính sách VF_HM57
   const qRsa=(document.getElementById('search-kt-rsa')||{value:''}).value.toLowerCase();
   const fRsaTt=(document.getElementById('f-kt-rsa-tt')||{value:''}).value;
@@ -10477,6 +10480,7 @@ function renderKT(){
     document.getElementById('empty-kt-rsa').style.display=rsaRows.length?'none':'block';
   }
   try{if(window.KT3SApp&&typeof window.KT3SApp.renderAll==='function')window.KT3SApp.renderAll();}catch(e){console.error(e);}
+  try{if(window.VNPTInvApp&&typeof window.VNPTInvApp.render==='function')window.VNPTInvApp.render();}catch(e){console.error(e);}
 }
 function openKTModal(id,type){
   editKtId=id;editKtType=type;

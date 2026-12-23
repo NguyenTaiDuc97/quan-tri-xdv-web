@@ -1426,6 +1426,14 @@
                             w.category === 'WARRANTY'
                               ? 'VinFast Việt Nam (Bảo hành)'
                               : `KH ${w.plate || w.woNumber}`;
+                          const vnptInv =
+                            window.VNPTInvApp && typeof window.VNPTInvApp.findInvoiceBySource === 'function'
+                              ? window.VNPTInvApp.findInvoiceBySource(`dms_wo:${w.woNumber}`)
+                              : null;
+                          const vnptBadge =
+                            vnptInv && window.VNPTInvApp && typeof window.VNPTInvApp.getStatusBadge === 'function'
+                              ? `<div style="margin-top:3px">${window.VNPTInvApp.getStatusBadge(vnptInv)}</div>`
+                              : '';
                           return `
                             <tr>
                               <td class="mono fs11">${fmtDate(w.date)}</td>
@@ -1438,12 +1446,17 @@
                                 <div class="fs10 fc-muted">PT ${vnd(w.partsAmount)} · Công ${vnd(w.laborAmount)}</div>
                               </td>
                               <td class="kt3s-num fw7" style="color:var(--vf)">${vnd(w.grossAmount)}</td>
-                              <td>${posted ? '<span class="badge badge-green">✅ Đã ghi sổ</span>' : '<span class="badge badge-yellow">⏳ Chưa ghi sổ</span>'}</td>
+                              <td>${posted ? '<span class="badge badge-green">✅ Đã ghi sổ</span>' : '<span class="badge badge-yellow">⏳ Chưa ghi sổ</span>'}${vnptBadge}</td>
                               <td>
                                 <div style="display:flex;gap:4px;flex-wrap:wrap">
                                   ${
                                     canWriteKt() && !posted
                                       ? `<button class="btn btn-primary btn-xs" onclick="window.KT3SApp.postDmsWo('${jsStr(w.woNumber)}')" title="Tự định khoản Nợ 131x / Có 511x + 3331 (không trùng)">📥 Ghi sổ DT</button>`
+                                      : ''
+                                  }
+                                  ${
+                                    canWriteKt()
+                                      ? `<button class="btn btn-ok btn-xs" onclick="window.VNPTInvApp && window.VNPTInvApp.openFromDmsWo('${jsStr(w.woNumber)}')" title="Lập hóa đơn VNPT-Invoice (tự tra MST + xuất Excel/API ký USB Token)">🧾 ${vnptInv ? 'Xem HĐ' : 'Xuất HĐ'}</button>`
                                       : ''
                                   }
                                   ${
@@ -1491,6 +1504,14 @@
                         .map((x) => {
                           const posted = activeKeys.has(`dms_wcs:${x.wcsNumber}`);
                           const amt = Math.round(Number(x.approvedAmount || x.totalAmount) || 0);
+                          const vnptInv =
+                            window.VNPTInvApp && typeof window.VNPTInvApp.findInvoiceBySource === 'function'
+                              ? window.VNPTInvApp.findInvoiceBySource(`dms_wcs:${x.wcsNumber}`)
+                              : null;
+                          const vnptBadge =
+                            vnptInv && window.VNPTInvApp && typeof window.VNPTInvApp.getStatusBadge === 'function'
+                              ? `<div style="margin-top:3px">${window.VNPTInvApp.getStatusBadge(vnptInv)}</div>`
+                              : '';
                           return `
                             <tr>
                               <td class="mono fs11">${fmtDate(x.date)}</td>
@@ -1500,12 +1521,17 @@
                               <td class="kt3s-num">${x.totalAmount ? vnd(x.totalAmount) : '—'}</td>
                               <td class="kt3s-num fw7" style="color:var(--ok)">${x.approvedAmount ? vnd(x.approvedAmount) : '—'}</td>
                               <td><span class="badge ${/thanh toán|phê duyệt/i.test(x.statusLabel) ? 'badge-green' : /trả về|từ chối/i.test(x.statusLabel) ? 'badge-red' : 'badge-blue'}">${esc(x.statusLabel)}</span></td>
-                              <td>${posted ? '<span class="badge badge-green">✅ Đã ghi 1311</span>' : '<span class="badge badge-yellow">⏳ Chưa ghi</span>'}</td>
+                              <td>${posted ? '<span class="badge badge-green">✅ Đã ghi 1311</span>' : '<span class="badge badge-yellow">⏳ Chưa ghi</span>'}${vnptBadge}</td>
                               <td>
                                 <div style="display:flex;gap:4px;flex-wrap:wrap">
                                   ${
                                     canWriteKt() && !posted && amt > 0
                                       ? `<button class="btn btn-primary btn-xs" onclick="window.KT3SApp.postDmsWcs('${jsStr(x.wcsNumber)}')">📥 Ghi 1311</button>`
+                                      : ''
+                                  }
+                                  ${
+                                    canWriteKt() && amt > 0
+                                      ? `<button class="btn btn-ok btn-xs" onclick="window.VNPTInvApp && window.VNPTInvApp.openFromDmsWcs('${jsStr(x.wcsNumber)}')">🧾 ${vnptInv ? 'Xem HĐ' : 'Xuất HĐ'}</button>`
                                       : ''
                                   }
                                   ${
@@ -2261,6 +2287,7 @@
     renderQuyChi();
     renderCongNo();
     renderSoCai();
+    if (window.VNPTInvApp && typeof window.VNPTInvApp.render === 'function') window.VNPTInvApp.render();
   }
 
   // ============================================================
@@ -2273,6 +2300,23 @@
     renderQuyChi,
     renderCongNo,
     renderSoCai,
+
+    attachInvoiceMeta(sourceKey, invoiceNo, invoiceDate) {
+      if (!sourceKey || !invoiceNo) return false;
+      let updated = false;
+      KT3S.entries.forEach((e) => {
+        if (e.sourceKey === sourceKey && !e.isStorno && !isEntryReversed(e)) {
+          e.invoiceNo = String(invoiceNo).trim();
+          if (invoiceDate) e.invoiceDate = String(invoiceDate).slice(0, 10);
+          updated = true;
+        }
+      });
+      if (updated) {
+        persist();
+        renderSoCai();
+      }
+      return updated;
+    },
 
     setQuyFilter(f) {
       KT3S.quyFilter = f;
